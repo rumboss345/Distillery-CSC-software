@@ -35,7 +35,7 @@ export class AppErrorBoundary extends Component<Props, State> {
               maxWidth: '42rem',
               overflow: 'auto',
               padding: '0.75rem',
-              background: 'var(--bg-elevated, #0c1c26)',
+              background: 'var(--bg-elevated, #0a1f2e)',
               borderRadius: '6px',
               fontSize: '0.85rem',
             }}

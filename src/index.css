@@ -1,27 +1,29 @@
 :root {
-  /* Seven Fathoms Room — ocean depth, CSC green (rum.ky), aged-rum copper */
-  --bg: #07121a;
-  --bg-elevated: #0c1c26;
-  --bg-card: #122634;
-  --bg-hover: #183244;
-  --border: #2e5568;
-  --border-subtle: #1a3444;
-  --text: #f4ede3;
-  --text-muted: #b8c9d4;
-  --text-dim: #7f9aac;
-  --accent: #267a48;
-  --accent-hover: #2f9458;
-  --accent-muted: rgba(38, 122, 72, 0.22);
-  --rum-copper: #c68642;
-  --rum-copper-hover: #d99a58;
-  --success: #3d9b6e;
-  --success-bg: rgba(61, 155, 110, 0.2);
+  /* Seven Fathoms Rum — Caribbean depth, liquid amber, rum.ky sea green */
+  --bg: #041018;
+  --bg-elevated: #0a1f2e;
+  --bg-card: #0f2a3d;
+  --bg-hover: #143650;
+  --border: #2a5f7a;
+  --border-subtle: #163244;
+  --text: #f8f1e4;
+  --text-muted: #c5d5df;
+  --text-dim: #7fa0b3;
+  --accent: #c9924e;
+  --accent-hover: #dbad62;
+  --accent-muted: rgba(201, 146, 78, 0.24);
+  --rum-copper: var(--accent);
+  --rum-copper-hover: var(--accent-hover);
+  --brand-sea: #267a48;
+  --brand-sea-muted: rgba(38, 122, 72, 0.2);
+  --success: var(--brand-sea);
+  --success-bg: var(--brand-sea-muted);
   --warning: #d4a03c;
   --warning-bg: rgba(212, 160, 60, 0.2);
   --danger: #d97a7a;
   --danger-bg: rgba(217, 122, 122, 0.2);
-  --info: #4aa3c2;
-  --info-bg: rgba(74, 163, 194, 0.22);
+  --info: #3d9ec4;
+  --info-bg: rgba(61, 158, 196, 0.22);
   --radius: 10px;
   --radius-sm: 6px;
   --shadow: 0 8px 32px rgba(0, 12, 24, 0.55);
@@ -45,9 +47,10 @@ html {
 body {
   font-family: var(--font);
   background:
-    radial-gradient(ellipse 140% 70% at 50% -15%, rgba(38, 122, 72, 0.14), transparent 52%),
-    radial-gradient(ellipse 90% 50% at 100% 100%, rgba(74, 163, 194, 0.08), transparent 45%),
-    linear-gradient(180deg, #0a1822 0%, var(--bg) 55%);
+    radial-gradient(ellipse 120% 55% at 50% -10%, rgba(201, 146, 78, 0.14), transparent 48%),
+    radial-gradient(ellipse 80% 45% at 100% 100%, rgba(26, 95, 122, 0.35), transparent 50%),
+    radial-gradient(ellipse 60% 40% at 0% 80%, rgba(38, 122, 72, 0.1), transparent 45%),
+    linear-gradient(185deg, #062434 0%, var(--bg) 58%);
   color: var(--text);
   line-height: 1.5;
   min-height: 100vh;
@@ -96,11 +99,22 @@ body.nav-open {
 
 .sidebar-brand h1 {
   font-family: var(--font-display);
-  font-size: 1.55rem;
+  font-size: 1.6rem;
   font-weight: 600;
-  color: var(--rum-copper);
-  letter-spacing: 0.02em;
-  line-height: 1.15;
+  color: var(--accent);
+  letter-spacing: 0.04em;
+  line-height: 1.12;
+  text-transform: none;
+}
+
+.sidebar-brand h1 .brand-rum {
+  display: block;
+  font-size: 0.72em;
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--text);
+  margin-top: 0.15rem;
 }
 
 .sidebar-brand p {
@@ -4251,9 +4265,9 @@ td.num .gin-botanicals-summary {
   justify-content: center;
   padding: 2rem;
   background:
-    radial-gradient(circle at 20% 10%, rgba(38, 122, 72, 0.18), transparent 42%),
-    radial-gradient(circle at 80% 90%, rgba(74, 163, 194, 0.12), transparent 40%),
-    linear-gradient(180deg, #0a1822, var(--bg));
+    radial-gradient(circle at 30% 8%, rgba(201, 146, 78, 0.2), transparent 40%),
+    radial-gradient(circle at 75% 85%, rgba(26, 95, 122, 0.28), transparent 42%),
+    linear-gradient(180deg, #062434, var(--bg));
 }
 
 .auth-card {
@@ -4268,11 +4282,21 @@ td.num .gin-botanicals-summary {
 
 .auth-brand h1 {
   font-family: var(--font-display);
-  font-size: 1.85rem;
+  font-size: 1.9rem;
   font-weight: 600;
-  color: var(--rum-copper);
+  color: var(--accent);
   margin-bottom: 0.35rem;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
+}
+
+.auth-brand h1 .brand-rum {
+  display: block;
+  font-size: 0.72em;
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--text);
+  margin-top: 0.12rem;
 }
 
 .auth-brand p {
