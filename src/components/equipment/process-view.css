@@ -1524,7 +1524,7 @@
 }
 
 .process-panel--detail {
-  border-color: var(--accent, #c8956c);
+  border-color: var(--rum-copper, #c68642);
 }
 
 .process-sidebar .process-equipment-detail-code {

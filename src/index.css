@@ -1,29 +1,32 @@
 :root {
-  --bg: #0f0e0c;
-  --bg-elevated: #1a1816;
-  --bg-card: #262320;
-  --bg-hover: #322e29;
-  --border: #5c534b;
-  --border-subtle: #3f3934;
-  --text: #f5f0e8;
-  --text-muted: #c4bbb3;
-  --text-dim: #b7aea6;
-  --accent: #c8956c;
-  --accent-hover: #d4a67a;
-  --accent-muted: rgba(200, 149, 108, 0.18);
-  --success: #8fbf9a;
-  --success-bg: rgba(143, 191, 154, 0.18);
-  --warning: #e0b15a;
-  --warning-bg: rgba(224, 177, 90, 0.18);
-  --danger: #e08a8a;
-  --danger-bg: rgba(224, 138, 138, 0.18);
-  --info: #8eb8dc;
-  --info-bg: rgba(142, 184, 220, 0.18);
+  /* Seven Fathoms Room — ocean depth, CSC green (rum.ky), aged-rum copper */
+  --bg: #07121a;
+  --bg-elevated: #0c1c26;
+  --bg-card: #122634;
+  --bg-hover: #183244;
+  --border: #2e5568;
+  --border-subtle: #1a3444;
+  --text: #f4ede3;
+  --text-muted: #b8c9d4;
+  --text-dim: #7f9aac;
+  --accent: #267a48;
+  --accent-hover: #2f9458;
+  --accent-muted: rgba(38, 122, 72, 0.22);
+  --rum-copper: #c68642;
+  --rum-copper-hover: #d99a58;
+  --success: #3d9b6e;
+  --success-bg: rgba(61, 155, 110, 0.2);
+  --warning: #d4a03c;
+  --warning-bg: rgba(212, 160, 60, 0.2);
+  --danger: #d97a7a;
+  --danger-bg: rgba(217, 122, 122, 0.2);
+  --info: #4aa3c2;
+  --info-bg: rgba(74, 163, 194, 0.22);
   --radius: 10px;
   --radius-sm: 6px;
-  --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
-  --font: 'DM Sans', system-ui, sans-serif;
-  --font-display: 'Instrument Serif', Georgia, serif;
+  --shadow: 0 8px 32px rgba(0, 12, 24, 0.55);
+  --font: 'Montserrat', system-ui, sans-serif;
+  --font-display: 'Cormorant Garamond', Georgia, serif;
 }
 
 *,
@@ -41,7 +44,10 @@ html {
 
 body {
   font-family: var(--font);
-  background: var(--bg);
+  background:
+    radial-gradient(ellipse 140% 70% at 50% -15%, rgba(38, 122, 72, 0.14), transparent 52%),
+    radial-gradient(ellipse 90% 50% at 100% 100%, rgba(74, 163, 194, 0.08), transparent 45%),
+    linear-gradient(180deg, #0a1822 0%, var(--bg) 55%);
   color: var(--text);
   line-height: 1.5;
   min-height: 100vh;
@@ -71,6 +77,7 @@ body.nav-open {
   width: 240px;
   background: var(--bg-elevated);
   border-right: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--accent);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -89,10 +96,11 @@ body.nav-open {
 
 .sidebar-brand h1 {
   font-family: var(--font-display);
-  font-size: 1.5rem;
-  font-weight: 400;
-  color: var(--accent);
-  letter-spacing: -0.02em;
+  font-size: 1.55rem;
+  font-weight: 600;
+  color: var(--rum-copper);
+  letter-spacing: 0.02em;
+  line-height: 1.15;
 }
 
 .sidebar-brand p {
@@ -4242,7 +4250,10 @@ td.num .gin-botanicals-summary {
   align-items: center;
   justify-content: center;
   padding: 2rem;
-  background: radial-gradient(circle at top, rgba(200, 149, 108, 0.08), transparent 45%), var(--bg);
+  background:
+    radial-gradient(circle at 20% 10%, rgba(38, 122, 72, 0.18), transparent 42%),
+    radial-gradient(circle at 80% 90%, rgba(74, 163, 194, 0.12), transparent 40%),
+    linear-gradient(180deg, #0a1822, var(--bg));
 }
 
 .auth-card {
@@ -4257,10 +4268,11 @@ td.num .gin-botanicals-summary {
 
 .auth-brand h1 {
   font-family: var(--font-display);
-  font-size: 1.75rem;
-  font-weight: 400;
-  color: var(--accent);
+  font-size: 1.85rem;
+  font-weight: 600;
+  color: var(--rum-copper);
   margin-bottom: 0.35rem;
+  letter-spacing: 0.02em;
 }
 
 .auth-brand p {
