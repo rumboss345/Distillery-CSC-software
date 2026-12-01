@@ -1,34 +1,29 @@
 :root {
-  /* Seven Fathoms Rum — Caribbean depth, liquid amber, rum.ky sea green */
-  --bg: #041018;
-  --bg-elevated: #0a1f2e;
-  --bg-card: #0f2a3d;
-  --bg-hover: #143650;
-  --border: #2a5f7a;
-  --border-subtle: #163244;
-  --text: #f8f1e4;
-  --text-muted: #c5d5df;
-  --text-dim: #7fa0b3;
-  --accent: #c9924e;
-  --accent-hover: #dbad62;
-  --accent-muted: rgba(201, 146, 78, 0.24);
-  --rum-copper: var(--accent);
-  --rum-copper-hover: var(--accent-hover);
-  --brand-sea: #267a48;
-  --brand-sea-muted: rgba(38, 122, 72, 0.2);
-  --success: var(--brand-sea);
-  --success-bg: var(--brand-sea-muted);
-  --warning: #d4a03c;
-  --warning-bg: rgba(212, 160, 60, 0.2);
-  --danger: #d97a7a;
-  --danger-bg: rgba(217, 122, 122, 0.2);
-  --info: #3d9ec4;
-  --info-bg: rgba(61, 158, 196, 0.22);
+  --bg: #0f0e0c;
+  --bg-elevated: #1a1816;
+  --bg-card: #262320;
+  --bg-hover: #322e29;
+  --border: #5c534b;
+  --border-subtle: #3f3934;
+  --text: #f5f0e8;
+  --text-muted: #c4bbb3;
+  --text-dim: #b7aea6;
+  --accent: #c8956c;
+  --accent-hover: #d4a67a;
+  --accent-muted: rgba(200, 149, 108, 0.18);
+  --success: #8fbf9a;
+  --success-bg: rgba(143, 191, 154, 0.18);
+  --warning: #e0b15a;
+  --warning-bg: rgba(224, 177, 90, 0.18);
+  --danger: #e08a8a;
+  --danger-bg: rgba(224, 138, 138, 0.18);
+  --info: #8eb8dc;
+  --info-bg: rgba(142, 184, 220, 0.18);
   --radius: 10px;
   --radius-sm: 6px;
-  --shadow: 0 8px 32px rgba(0, 12, 24, 0.55);
-  --font: 'Montserrat', system-ui, sans-serif;
-  --font-display: 'Cormorant Garamond', Georgia, serif;
+  --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+  --font: 'DM Sans', system-ui, sans-serif;
+  --font-display: 'Instrument Serif', Georgia, serif;
 }
 
 *,
@@ -46,11 +41,7 @@ html {
 
 body {
   font-family: var(--font);
-  background:
-    radial-gradient(ellipse 120% 55% at 50% -10%, rgba(201, 146, 78, 0.14), transparent 48%),
-    radial-gradient(ellipse 80% 45% at 100% 100%, rgba(26, 95, 122, 0.35), transparent 50%),
-    radial-gradient(ellipse 60% 40% at 0% 80%, rgba(38, 122, 72, 0.1), transparent 45%),
-    linear-gradient(185deg, #062434 0%, var(--bg) 58%);
+  background: var(--bg);
   color: var(--text);
   line-height: 1.5;
   min-height: 100vh;
@@ -80,7 +71,6 @@ body.nav-open {
   width: 240px;
   background: var(--bg-elevated);
   border-right: 1px solid var(--border-subtle);
-  border-left: 3px solid var(--accent);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
@@ -99,22 +89,10 @@ body.nav-open {
 
 .sidebar-brand h1 {
   font-family: var(--font-display);
-  font-size: 1.6rem;
-  font-weight: 600;
+  font-size: 1.5rem;
+  font-weight: 400;
   color: var(--accent);
-  letter-spacing: 0.04em;
-  line-height: 1.12;
-  text-transform: none;
-}
-
-.sidebar-brand h1 .brand-rum {
-  display: block;
-  font-size: 0.72em;
-  font-weight: 500;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  color: var(--text);
-  margin-top: 0.15rem;
+  letter-spacing: -0.02em;
 }
 
 .sidebar-brand p {
@@ -4264,10 +4242,7 @@ td.num .gin-botanicals-summary {
   align-items: center;
   justify-content: center;
   padding: 2rem;
-  background:
-    radial-gradient(circle at 30% 8%, rgba(201, 146, 78, 0.2), transparent 40%),
-    radial-gradient(circle at 75% 85%, rgba(26, 95, 122, 0.28), transparent 42%),
-    linear-gradient(180deg, #062434, var(--bg));
+  background: radial-gradient(circle at top, rgba(200, 149, 108, 0.08), transparent 45%), var(--bg);
 }
 
 .auth-card {
@@ -4282,21 +4257,10 @@ td.num .gin-botanicals-summary {
 
 .auth-brand h1 {
   font-family: var(--font-display);
-  font-size: 1.9rem;
-  font-weight: 600;
+  font-size: 1.75rem;
+  font-weight: 400;
   color: var(--accent);
   margin-bottom: 0.35rem;
-  letter-spacing: 0.04em;
-}
-
-.auth-brand h1 .brand-rum {
-  display: block;
-  font-size: 0.72em;
-  font-weight: 500;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
-  color: var(--text);
-  margin-top: 0.12rem;
 }
 
 .auth-brand p {

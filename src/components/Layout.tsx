@@ -68,7 +68,7 @@ function currentPageLabel(pathname: string, groups: { items: NavItem[] }[], isAd
         : pathname === item.to || pathname.startsWith(`${item.to}/`)
     ))
     .sort((a, b) => b.to.length - a.to.length)[0];
-  return match?.label ?? 'Seven Fathoms Rum';
+  return match?.label ?? 'CSC Distillery';
 }
 
 export function Layout() {
@@ -135,11 +135,8 @@ function LayoutShell() {
       )}
       <aside id="app-sidebar" className={`sidebar${navOpen ? ' sidebar--open' : ''}`}>
         <div className="sidebar-brand">
-          <h1>
-            Seven Fathoms
-            <span className="brand-rum">Rum</span>
-          </h1>
-          <p>Ocean-aged · Grand Cayman</p>
+          <h1>CSC Distillery Tracker</h1>
+          <p>Production management</p>
           <button
             type="button"
             className="sidebar-close"

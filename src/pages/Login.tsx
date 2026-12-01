@@ -33,11 +33,8 @@ export function Login() {
     <div className="auth-screen">
       <div className="auth-card">
         <div className="auth-brand">
-          <h1>
-            Seven Fathoms
-            <span className="brand-rum">Rum</span>
-          </h1>
-          <p>Production tracker — sign in</p>
+          <h1>CSC Distillery Tracker</h1>
+          <p>Sign in to continue</p>
         </div>
 
         <form onSubmit={handleSubmit} className="auth-form">
