@@ -116,8 +116,9 @@ export function Fermentation() {
   const batches = getMashBatches();
   const allAssignments = getAllMashFermenterAssignments();
   const allLogSources = getAllFermentationLogSources();
-  const chargedFermenterKeys = new Set(
-    getChargedFermenterPairs().map((pair) => `${pair.mash_batch_id}:${pair.floor_equipment_id}`),
+  const chargedFermenterKeys = useMemo(
+    () => new Set(getChargedFermenterPairs().map((pair) => `${pair.mash_batch_id}:${pair.floor_equipment_id}`)),
+    [key],
   );
   const [showForm, setShowForm] = useState(false);
   const [formMode, setFormMode] = useState<'start' | 'edit'>('start');
@@ -153,10 +154,13 @@ export function Fermentation() {
     [allAssignments],
   );
 
-  const fermentationBatches = batches.filter((batch) => washRecordKind(batch.status, {
-    hasLogs: logBatchIds.has(batch.id),
-    hasAssignments: assignmentBatchIds.has(batch.id),
-  }) === 'fermentation');
+  const fermentationBatches = useMemo(
+    () => batches.filter((batch) => washRecordKind(batch.status, {
+      hasLogs: logBatchIds.has(batch.id),
+      hasAssignments: assignmentBatchIds.has(batch.id),
+    }) === 'fermentation'),
+    [batches, logBatchIds, assignmentBatchIds],
+  );
 
   const assignmentsFor = (mashId: number) =>
     allAssignments.filter((assignment) => assignment.mash_batch_id === mashId);
@@ -205,9 +209,9 @@ export function Fermentation() {
     (row) => row.id,
   );
 
-  const rows = fermentationBatches.flatMap((batch): FermentationRow[] => {
+  const rows = useMemo(() => fermentationBatches.flatMap((batch): FermentationRow[] => {
     const startBrix = batch.actual_brix ?? batch.target_brix;
-    const assignments = assignmentsFor(batch.id);
+    const assignments = allAssignments.filter((assignment) => assignment.mash_batch_id === batch.id);
     const sources = allLogSources.filter((source) => source.mash_batch_id === batch.id);
     const next: FermentationRow[] = assignments.map((assignment) => ({
       key: `assign-${assignment.id}`,
@@ -258,7 +262,7 @@ export function Fermentation() {
       });
     }
     return next;
-  });
+  }), [fermentationBatches, allAssignments, allLogSources, chargedFermenterKeys, key]);
 
   const queryLogsEquipmentId = Number(searchParams.get('logsEquipment')) || 0;
   if (!queryLogsEquipmentId && appliedLogsEquipmentId !== 0) {

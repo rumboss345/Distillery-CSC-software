@@ -31,7 +31,6 @@ import {
   getLatestFermentationBrix,
   estimatedWashChargeAbv,
   getDistillationCollectionLoss,
-  recordDistillationCollectionLoss,
   getChargeableSourceTanks,
   getDistillationRunTankSources,
   listDistillationTankSources,
@@ -227,12 +226,6 @@ export function Distillation() {
   }
 
   void key;
-
-  useEffect(() => {
-    if (!selectedRunId) return;
-    recordDistillationCollectionLoss(selectedRunId);
-    refresh();
-  }, [selectedRunId, refresh]);
 
   const fermenterSourceOptions = useMemo(() => {
     if (runForm.run_type !== 'wash' && runForm.run_type !== 'heavy_rum') return [];
