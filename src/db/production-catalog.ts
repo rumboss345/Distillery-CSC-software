@@ -107,7 +107,6 @@ export const PRODUCTION_MUTATIONS: Record<string, ProductionMutation> = {
   saveMashFermenterAssignments: { access: 'wash', table: 'mash_batches', idIndex: 0 },
   saveMashBatchWithFermenters: { access: 'wash', table: 'mash_batches', idIndex: 3 },
   completeFermenterAssignment: { access: 'wash' },
-  completeMashBatch: { access: 'wash', table: 'mash_batches', idIndex: 0 },
   saveFermentationSet: { access: 'wash', table: 'mash_batches', idIndex: 0, adminApproval: fermentationSetChangesComplete },
   recordFermenterLeftover: { access: 'wash' },
   deleteOneFermentation: { access: 'wash', table: 'mash_batches', idIndex: 0, adminApproval: fermentationIsComplete },

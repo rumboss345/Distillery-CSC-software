@@ -4342,45 +4342,6 @@ export function completeFermenterAssignment(equipmentId: number): void {
   );
 }
 
-/** Mark every active fermenter on this wash complete and close the wash batch. */
-export function completeMashBatch(mashBatchId: number): void {
-  const __remote = forwardProductionMutation('completeMashBatch', [mashBatchId]);
-  if (__remote.forwarded) return __remote.value as never;
-
-  const batch = getMashBatch(mashBatchId);
-  if (!batch) throw new Error('Wash batch not found.');
-  if (batch.status === 'complete') throw new Error('This wash batch is already complete.');
-  if (batch.status === 'discarded') throw new Error('This wash batch was discarded.');
-  if (batch.status !== 'fermenting') {
-    throw new Error('Start fermentation before marking this wash complete.');
-  }
-
-  const assignments = getMashFermenterAssignments(mashBatchId);
-  if (assignments.length === 0) {
-    assertMashBatchCompleteHasLogs({ ...batch, status: 'complete' }, mashBatchId);
-    const nutrients = getMashBatchNutrients(mashBatchId).map((nutrient) => ({
-      name: nutrient.name,
-      amount: nutrient.amount,
-      unit: nutrient.unit,
-      inventory_item_id: nutrient.inventory_item_id,
-    }));
-    const { id: _id, created_at: _created, ...batchFields } = batch;
-    saveMashBatchWithFermenters({ ...batchFields, status: 'complete' }, [], nutrients, mashBatchId);
-    return;
-  }
-
-  saveFermentationSet(
-    mashBatchId,
-    assignments.map((assignment) => ({
-      equipmentId: assignment.floor_equipment_id,
-      volumeGal: assignment.volume_gal,
-      status: assignmentStatus(assignment.status) === 'discarded'
-        ? 'discarded'
-        : 'complete',
-    })),
-  );
-}
-
 /** Save one wash's fermenter rows. Mash status follows those fermenters. */
 export function saveFermentationSet(
   mashBatchId: number,

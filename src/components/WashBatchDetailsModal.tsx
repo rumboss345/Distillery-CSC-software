@@ -19,14 +19,12 @@ export function WashBatchDetailsModal({
   matchedRecipe,
   statusLabel,
   onClose,
-  onMarkComplete,
 }: {
   batch: MashBatch;
   nutrients: MashBatchNutrientInput[];
   matchedRecipe: RecipeView | null;
   statusLabel: string;
   onClose: () => void;
-  onMarkComplete?: () => void;
 }) {
   const sugarWash = estimateSugarWash(batch.grain_lbs, batch.water_gal);
 
@@ -123,13 +121,8 @@ export function WashBatchDetailsModal({
         <button type="button" className="btn btn-secondary" onClick={onClose}>
           Close
         </button>
-        {onMarkComplete && (
-          <button type="button" className="btn btn-primary" onClick={onMarkComplete}>
-            Mark complete
-          </button>
-        )}
         {(batch.status === 'fermenting' || batch.status === 'complete') && (
-          <Link className="btn btn-secondary" to="/fermentation" onClick={onClose}>
+          <Link className="btn btn-primary" to="/fermentation" onClick={onClose}>
             Open Fermentation
           </Link>
         )}

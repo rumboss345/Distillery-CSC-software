@@ -7,7 +7,6 @@ import { defaultAssignee } from '../lib/assignee';
 import {
   getMashBatches,
   getMashBatchNutrients,
-  completeMashBatch,
   saveMashBatchWithFermenters,
   deleteMashBatch,
   generateBatchNumber,
@@ -247,18 +246,6 @@ export function MashFermentation() {
     }
   };
 
-  const handleMarkComplete = (batch: MashBatch) => {
-    const message = `Mark wash ${batch.batch_number} complete? Every fermenter on this wash must already have at least one fermentation log.`;
-    if (!confirm(message)) return;
-    try {
-      completeMashBatch(batch.id);
-      setViewBatch((current) => (current?.id === batch.id ? null : current));
-      refresh();
-    } catch (error) {
-      alert(error instanceof Error ? error.message : 'Could not mark this wash complete.');
-    }
-  };
-
   const assignmentBatchIds = useMemo(
     () => new Set(allAssignments.map((assignment) => assignment.mash_batch_id)),
     [allAssignments],
@@ -323,7 +310,7 @@ export function MashFermentation() {
     <div>
       <div className="page-header">
         <h2>Wash</h2>
-        <p>Sugar, batch size, and the wash tank. Washes stay here after fermentation starts. Mark a fermenting wash complete when every fermenter has logs. Fermenter logs are on the Fermentation page.</p>
+        <p>Sugar, batch size, and the wash tank. Washes stay here after fermentation starts. Fermenter logs are recorded separately.</p>
         <div className="page-actions">
           <button className="btn btn-primary" onClick={() => openNew()}>+ New Wash Batch</button>
         </div>
@@ -395,16 +382,6 @@ export function MashFermentation() {
                               <button type="button" className="btn btn-sm btn-secondary" onClick={() => openView(b)}>
                                 Details
                               </button>
-                              {b.status === 'fermenting' && (
-                                <button
-                                  type="button"
-                                  className="btn btn-sm btn-primary"
-                                  data-testid={`wash-mark-complete-${b.id}`}
-                                  onClick={() => handleMarkComplete(b)}
-                                >
-                                  Mark complete
-                                </button>
-                              )}
                               <Link className="btn btn-sm btn-ghost" to="/fermentation">
                                 Fermentation
                               </Link>
@@ -438,11 +415,6 @@ export function MashFermentation() {
           matchedRecipe={findSavedWashRecipeByName(recipes, viewBatch.recipe_name)}
           statusLabel={STATUS_LABELS[viewBatch.status]}
           onClose={() => setViewBatch(null)}
-          onMarkComplete={
-            viewBatch.status === 'fermenting'
-              ? () => handleMarkComplete(viewBatch)
-              : undefined
-          }
         />
       )}
 
