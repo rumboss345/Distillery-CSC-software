@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  invokeProductionMutationAsync,
+  productionUsesRemoteMutations,
+} from '../db/production-client';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useEquipmentReturn } from '../lib/equipment-return';
 import { CollapsibleSection } from '../components/CollapsibleSection';
@@ -129,62 +133,99 @@ export function TankTransfer() {
   };
   const calendarPlanHandled = useRef(false);
   const { key, refresh } = useRefreshKey();
-  const spiritTransferVessels = getSpiritTransferVessels();
-  const tanksWithContents = getFloorEquipment()
-    .filter((item) => isSpiritLedgerEquipmentType(item.equipment_type))
-    .map((tank) => ({
-      ...tank,
-      ...getHoldingTankContents(tank.id),
-    }));
+  const [setVolumeDecisionId, setSetVolumeDecisionId] = useState<number | null>(null);
+
+  const spiritTransferVessels = useMemo(() => getSpiritTransferVessels(), [key]);
+  const tanksWithContents = useMemo(
+    () => getFloorEquipment()
+      .filter((item) => isSpiritLedgerEquipmentType(item.equipment_type))
+      .map((tank) => ({
+        ...tank,
+        ...getHoldingTankContents(tank.id),
+      })),
+    [key],
+  );
+  const tankTransfers = useMemo(() => getHoldingTankTransfers(), [key]);
+  const fermenterWashTransfers = useMemo(() => getFermenterWashTransfers(), [key]);
+  const tankDilutions = useMemo(() => getHoldingTankDilutions(), [key]);
+  const volumeVariances = useMemo(() => getHoldingTankVolumeVariances(), [key]);
+  const pendingSetVolumeRequests = useMemo(() => getPendingTankSetVolumeRequests(), [key]);
+  const fermentersWithWash = useMemo(() => getFermentersWithWash(), [key]);
+  const discardedFermentations = useMemo(() => getDiscardedFermentations(), [key]);
+
   const [showEmptyTanks, setShowEmptyTanks] = useState(false);
-  const tanksHoldingSpirit = tanksWithContents.filter((tank) => tank.volume_gal > 0.001);
+  const tanksHoldingSpirit = useMemo(
+    () => tanksWithContents.filter((tank) => tank.volume_gal > 0.001),
+    [tanksWithContents],
+  );
   const emptyTankCount = tanksWithContents.length - tanksHoldingSpirit.length;
   const visibleTanks = showEmptyTanks ? tanksWithContents : tanksHoldingSpirit;
-  const tankTransfers = getHoldingTankTransfers();
-  const fermenterWashTransfers = getFermenterWashTransfers();
-  const tankDilutions = getHoldingTankDilutions();
-  const volumeVariances = getHoldingTankVolumeVariances();
-  const pendingSetVolumeRequests = getPendingTankSetVolumeRequests();
-  const pendingSetVolumeByTank = new Map(
-    pendingSetVolumeRequests.map((row) => [row.tank_equipment_id, row]),
+  const pendingSetVolumeByTank = useMemo(
+    () => new Map(pendingSetVolumeRequests.map((row) => [row.tank_equipment_id, row])),
+    [pendingSetVolumeRequests],
   );
-  const recentVariances = latestCompleted(
-    volumeVariances,
-    (row) => row.recorded_at,
-    (row) => row.id,
+  const recentVariances = useMemo(
+    () => latestCompleted(volumeVariances, (row) => row.recorded_at, (row) => row.id),
+    [volumeVariances],
   );
-  const latestVarianceByTank = new Map<number, (typeof volumeVariances)[number]>();
-  for (const row of volumeVariances) {
-    if (!latestVarianceByTank.has(row.tank_equipment_id)) {
-      latestVarianceByTank.set(row.tank_equipment_id, row);
+  const latestVarianceByTank = useMemo(() => {
+    const map = new Map<number, (typeof volumeVariances)[number]>();
+    for (const row of volumeVariances) {
+      if (!map.has(row.tank_equipment_id)) {
+        map.set(row.tank_equipment_id, row);
+      }
     }
-  }
-  const recentTransfers = latestCompleted(
-    tankTransfers,
-    (transfer) => transfer.transfer_date,
-    (transfer) => transfer.id,
+    return map;
+  }, [volumeVariances]);
+  const recentTransfers = useMemo(
+    () => latestCompleted(tankTransfers, (transfer) => transfer.transfer_date, (transfer) => transfer.id),
+    [tankTransfers],
   );
-  const recentDilutions = latestCompleted(
-    tankDilutions,
-    (row) => row.recorded_at,
-    (row) => row.id,
+  const recentDilutions = useMemo(
+    () => latestCompleted(tankDilutions, (row) => row.recorded_at, (row) => row.id),
+    [tankDilutions],
   );
   const focusTransferId = Number(searchParams.get('record')) || 0;
-  const transferRows = focusTransferId && !recentTransfers.shown.some((transfer) => transfer.id === focusTransferId)
-    ? [...recentTransfers.shown, ...tankTransfers.filter((transfer) => transfer.id === focusTransferId)]
-    : recentTransfers.shown;
-  const fermentersWithWash = getFermentersWithWash();
-  const discardedFermentations = getDiscardedFermentations();
-  const recentFermenterTransfers = latestCompleted(
-    fermenterWashTransfers,
-    (row) => row.transfer_date,
-    (row) => row.id,
+  const transferRows = useMemo(() => (
+    focusTransferId && !recentTransfers.shown.some((transfer) => transfer.id === focusTransferId)
+      ? [...recentTransfers.shown, ...tankTransfers.filter((transfer) => transfer.id === focusTransferId)]
+      : recentTransfers.shown
+  ), [focusTransferId, recentTransfers.shown, tankTransfers]);
+  const recentFermenterTransfers = useMemo(
+    () => latestCompleted(fermenterWashTransfers, (row) => row.transfer_date, (row) => row.id),
+    [fermenterWashTransfers],
   );
-  const recentLeftovers = latestCompleted(
-    discardedFermentations,
-    (row) => row.discarded_date,
-    (row) => row.id,
+  const recentLeftovers = useMemo(
+    () => latestCompleted(discardedFermentations, (row) => row.discarded_date, (row) => row.id),
+    [discardedFermentations],
   );
+
+  const runSetVolumeDecision = async (
+    requestId: number,
+    action: 'approve' | 'reject',
+    reason?: string,
+  ) => {
+    setSetVolumeDecisionId(requestId);
+    try {
+      if (productionUsesRemoteMutations()) {
+        if (action === 'approve') {
+          await invokeProductionMutationAsync('approveTankSetVolumeRequest', [requestId, changedBy]);
+        } else {
+          await invokeProductionMutationAsync('rejectTankSetVolumeRequest', [requestId, changedBy, reason ?? '']);
+        }
+      } else if (action === 'approve') {
+        approveTankSetVolumeRequest(requestId, changedBy);
+        refresh();
+      } else {
+        rejectTankSetVolumeRequest(requestId, changedBy, reason);
+        refresh();
+      }
+    } catch (err) {
+      alert(err instanceof Error ? err.message : action === 'approve' ? 'Could not approve.' : 'Could not reject.');
+    } finally {
+      setSetVolumeDecisionId(null);
+    }
+  };
   const [showTransferForm, setShowTransferForm] = useState(false);
   const [transferForm, setTransferForm] = useState(emptyTransferForm);
   const [showFermenterForm, setShowFermenterForm] = useState(false);
@@ -208,7 +249,6 @@ export function TankTransfer() {
     liquid_other: '',
   });
 
-  void key;
 
   const onHandBook = onHandTankId != null ? getHoldingTankContents(onHandTankId) : null;
   const onHandTank = onHandTankId != null ? tanksWithContents.find((tank) => tank.id === onHandTankId) : undefined;
@@ -970,29 +1010,21 @@ export function TankTransfer() {
                       <button
                         type="button"
                         className="btn btn-sm btn-primary"
+                        disabled={setVolumeDecisionId === row.id}
                         onClick={() => {
                           if (!confirm('Apply this volume to the tank records?')) return;
-                          try {
-                            approveTankSetVolumeRequest(row.id, changedBy);
-                            refresh();
-                          } catch (err) {
-                            alert(err instanceof Error ? err.message : 'Could not approve.');
-                          }
+                          void runSetVolumeDecision(row.id, 'approve');
                         }}
                       >
-                        Approve
+                        {setVolumeDecisionId === row.id ? 'Applying…' : 'Approve'}
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm btn-secondary"
+                        disabled={setVolumeDecisionId === row.id}
                         onClick={() => {
                           const reason = window.prompt('Optional reason for rejection:', '') ?? '';
-                          try {
-                            rejectTankSetVolumeRequest(row.id, changedBy, reason);
-                            refresh();
-                          } catch (err) {
-                            alert(err instanceof Error ? err.message : 'Could not reject.');
-                          }
+                          void runSetVolumeDecision(row.id, 'reject', reason);
                         }}
                       >
                         Reject

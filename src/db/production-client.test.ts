@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   configureProductionBridge,
   invokeProductionMutation,
+  invokeProductionMutationAsync,
   mutationSnapshot,
 } from './production-client';
 
@@ -71,5 +72,28 @@ describe('production mutation client', () => {
 
     expect(invokeProductionMutation('saveBlendFormula', [])).toBe(8);
     expect(revision).toBe(5);
+  });
+
+  it('adopts the snapshot from an async mutate', async () => {
+    let revision = 2;
+    configureProductionBridge({
+      revision: () => revision,
+      apply: (_snapshot, next) => {
+        revision = next;
+      },
+      notify: () => undefined,
+    });
+    vi.stubGlobal('localStorage', {
+      getItem: () => 'test-token',
+      setItem: () => undefined,
+      removeItem: () => undefined,
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      status: 200,
+      json: async () => ({ result: true, revision: 3, snapshot: 'async-ok' }),
+    }));
+
+    await expect(invokeProductionMutationAsync('approveTankSetVolumeRequest', [1, 'Owner'])).resolves.toBe(true);
+    expect(revision).toBe(3);
   });
 });

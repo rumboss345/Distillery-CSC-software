@@ -14,38 +14,79 @@ export function configureProductionBridge(next: ProductionBridge): void {
   bridge = next;
 }
 
-export function invokeProductionMutation(name: string, args: unknown[]): unknown {
+export function productionUsesRemoteMutations(): boolean {
+  return bridge != null;
+}
+
+type MutationResponseBody = {
+  error?: string;
+  result?: unknown;
+  revision?: number;
+  snapshot?: string;
+  database?: string;
+};
+
+function applyMutationResponse(
+  name: string,
+  status: number,
+  body: MutationResponseBody,
+): unknown {
   if (!bridge) throw new Error('PostgreSQL is not ready.');
-  const token = getStoredToken();
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/production/mutate', false);
-  xhr.setRequestHeader('Content-Type', 'application/json');
-  if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-  const approval = adminApprovalFor(name);
-  if (approval) xhr.setRequestHeader('X-Admin-Approval', approval);
-  xhr.send(JSON.stringify({ name, args, baseRevision: bridge.revision() }));
-  const body = xhr.responseText ? JSON.parse(xhr.responseText) as {
-    error?: string;
-    result?: unknown;
-    revision?: number;
-    snapshot?: string;
-    database?: string;
-  } : {};
   const snapshot = mutationSnapshot(body);
-  if (xhr.status === 409 && snapshot && body.revision != null) {
+  if (status === 409 && snapshot && body.revision != null) {
     bridge.apply(snapshot, body.revision);
     bridge.notify(body.error ?? 'Someone else saved this record. The screen now shows their version.');
     throw new Error(body.error ?? 'Someone else saved this record. The screen now shows their version.');
   }
-  if (xhr.status < 200 || xhr.status >= 300) {
+  if (status < 200 || status >= 300) {
     throw new Error(body.error ?? 'The change could not be saved.');
   }
+  const approval = adminApprovalFor(name);
   if (approval) clearAdminApproval();
   // A successful lab/approve/produce save must adopt this revision. Otherwise the
   // next step still sends the old revision and looks like someone else edited it.
   if (snapshot && body.revision != null) bridge.apply(snapshot, body.revision);
   bridge.dismiss?.();
   return body.result;
+}
+
+function mutationRequestHeaders(name: string): Headers {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  const token = getStoredToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const approval = adminApprovalFor(name);
+  if (approval) headers.set('X-Admin-Approval', approval);
+  return headers;
+}
+
+/** Async mutate — avoids blocking the browser during large PostgreSQL snapshots. */
+export async function invokeProductionMutationAsync(name: string, args: unknown[]): Promise<unknown> {
+  if (!bridge) throw new Error('PostgreSQL is not ready.');
+  const response = await fetch('/api/production/mutate', {
+    method: 'POST',
+    headers: mutationRequestHeaders(name),
+    body: JSON.stringify({ name, args, baseRevision: bridge.revision() }),
+  });
+  const body = await response.json().catch(() => ({})) as MutationResponseBody;
+  await new Promise<void>((resolve) => {
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+  return applyMutationResponse(name, response.status, body);
+}
+
+export function invokeProductionMutation(name: string, args: unknown[]): unknown {
+  if (!bridge) throw new Error('PostgreSQL is not ready.');
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/production/mutate', false);
+  const headers = mutationRequestHeaders(name);
+  headers.forEach((value, key) => xhr.setRequestHeader(key, value));
+  xhr.send(JSON.stringify({ name, args, baseRevision: bridge.revision() }));
+  const body = xhr.responseText ? JSON.parse(xhr.responseText) as MutationResponseBody : {};
+  return applyMutationResponse(name, xhr.status, body);
 }
 
 /** Server success uses `snapshot`; conflict and older replies use `database`. */
