@@ -7,7 +7,6 @@ import {
 
 describe('spirit-calculator-log', () => {
   beforeEach(() => {
-    clearSpiritCalcLog();
     vi.stubGlobal('localStorage', {
       store: {} as Record<string, string>,
       getItem(key: string) {
@@ -20,6 +19,7 @@ describe('spirit-calculator-log', () => {
         delete this.store[key];
       },
     });
+    clearSpiritCalcLog();
   });
 
   it('keeps at most ten entries', () => {
