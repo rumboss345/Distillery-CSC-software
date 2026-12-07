@@ -1,5 +1,17 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AbvTemperatureInput, correctedAbvFromInputs } from '../components/AbvTemperatureInput';
+import { ProofScale } from '../components/spirit-calculator/ProofScale';
+import { correctProofHydrometer } from '../lib/calc-engine/hydrometer';
+import {
+  clearSpiritCalcLog,
+  latestLogForTool,
+  latestTrueProofFromLog,
+  listSpiritCalcLog,
+  pushSpiritCalcLog,
+  type SpiritCalcLogEntry,
+  type SpiritCalcToolId,
+} from '../lib/spirit-calculator-log';
+import './spirit-calculator.css';
 import type { DilutionVolumeBasis } from '../lib/alcohol-dilution';
 import { decimalStringFromNumber } from '../lib/calc-engine/number-bridge';
 import { previewProofing, type ProofingCalculated, type ProofingRequest } from '../lib/calc-engine/proofing';
@@ -15,7 +27,6 @@ import {
 } from '../services/spirit-gauging';
 import {
   applyAbvTemperatureCorrection,
-  applyProofTemperatureCorrection,
   STANDARD_GAUGING_TEMP_F,
 } from '../services/temperature-correction';
 import {
@@ -29,7 +40,16 @@ import {
 } from '../lib/unit-converter';
 import { limitAbvInput, MAX_ENTERED_ABV } from '../lib/abv-limits';
 import { BatchCorrectionPanel, ConcentrationPanel } from '../components/FormulationCalculatorPanels';
-type CalculatorTab = 'gauging' | 'hydrometer' | 'dilution' | 'concentration' | 'correction' | 'volume' | 'weight';
+type CalculatorTab =
+  | 'bench'
+  | 'true-proof'
+  | 'proof-down'
+  | 'gauge'
+  | 'conversions'
+  | 'log'
+  | 'international'
+  | 'concentration'
+  | 'correction';
 type HydrometerScale = 'proof' | 'abv';
 type InputMode = 'weight' | 'volume';
 type WeightUnit = 'lb' | 'kg';
@@ -689,110 +709,460 @@ function WeightConverter() {
   );
 }
 
-function HydrometerCorrectionPanel() {
-  const [scale, setScale] = useState<HydrometerScale>('proof');
-  const [observed, setObserved] = useState('');
-  const [sampleTempF, setSampleTempF] = useState('68');
+function celsiusToFahrenheit(c: number): number {
+  return (c * 9) / 5 + 32;
+}
 
-  const parsed = useMemo(() => {
+function fahrenheitToCelsius(f: number): number {
+  return ((f - 32) * 5) / 9;
+}
+
+function SpiritShowWork({ steps }: { steps: ReactNode[] }) {
+  return (
+    <ol className="spirit-show-work">
+      {steps.map((step, index) => (
+        <li key={index}>{step}</li>
+      ))}
+    </ol>
+  );
+}
+
+function formatLogTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function TrueProofTool({
+  onSaved,
+  onLiveProof,
+}: {
+  onSaved: () => void;
+  onLiveProof: (proof: number | null) => void;
+}) {
+  const [scale, setScale] = useState<HydrometerScale>('proof');
+  const [observed, setObserved] = useState('124');
+  const [sampleTemp, setSampleTemp] = useState('72');
+  const [tempUnit, setTempUnit] = useState<'F' | 'C'>('F');
+
+  const computed = useMemo(() => {
     const value = observed.trim() ? parseFloat(observed) : null;
-    const temp = sampleTempF.trim() ? parseFloat(sampleTempF) : STANDARD_GAUGING_TEMP_F;
-    if (value == null || !Number.isFinite(value) || value <= 0) return null;
-    if (!Number.isFinite(temp)) return null;
+    const tempRaw = sampleTemp.trim() ? parseFloat(sampleTemp) : STANDARD_GAUGING_TEMP_F;
+    if (value == null || !Number.isFinite(value) || value <= 0 || !Number.isFinite(tempRaw)) return null;
+    const tempF = tempUnit === 'C' ? celsiusToFahrenheit(tempRaw) : tempRaw;
     const observedProof = scale === 'proof' ? value : proofFromAbv(value);
-    const observedAbv = scale === 'abv' ? value : abvFromProof(value);
-    const correction = scale === 'proof'
-      ? applyProofTemperatureCorrection(value, temp)
-      : applyAbvTemperatureCorrection(value, temp);
-    if (!correction) return null;
-    return { observedProof, observedAbv, temp, correction };
-  }, [observed, sampleTempF, scale]);
+    const engine = correctProofHydrometer({
+      apparentProof: observedProof.toFixed(4),
+      temperatureF: tempF.toFixed(4),
+    });
+    if (!engine.ok) {
+      return { error: engine.warnings.join(' '), observedProof, tempF, tempRaw };
+    }
+    const trueProof = parseFloat(engine.trueProof ?? engine.apparentProofAt60F);
+    const abv = abvFromProof(trueProof);
+    return { engine, observedProof, tempF, tempRaw, trueProof, abv, error: null as string | null };
+  }, [observed, sampleTemp, scale, tempUnit]);
+
+  useEffect(() => {
+    if (computed && !computed.error && 'trueProof' in computed && computed.trueProof != null) {
+      onLiveProof(computed.trueProof);
+    } else {
+      onLiveProof(null);
+    }
+  }, [computed, onLiveProof]);
+
+  const workSteps = useMemo((): ReactNode[] => {
+    if (!computed || computed.error || !('engine' in computed) || !computed.engine) return [];
+    const { engine, observedProof, tempF } = computed;
+    const steps: ReactNode[] = [
+      <>
+        Hydrometer <strong>{observedProof.toFixed(1)}</strong> proof · thermometer{' '}
+        <strong>
+          {tempUnit === 'C' ? `${computed.tempRaw.toFixed(1)} °C` : `${tempF.toFixed(1)} °F`}
+        </strong>
+      </>,
+    ];
+    if (Math.abs(tempF - STANDARD_GAUGING_TEMP_F) <= 0.05) {
+      steps.push(<>Sample at {STANDARD_GAUGING_TEMP_F} °F — no interpolation needed.</>);
+    } else {
+      steps.push(
+        <>
+          Table 1-style step: correct from {tempF.toFixed(1)} °F to {STANDARD_GAUGING_TEMP_F} °F using the
+          gauging-manual slope (same method as StillProof / TTB examples).
+        </>,
+      );
+    }
+    steps.push(
+      <>
+        True proof at {STANDARD_GAUGING_TEMP_F} °F:{' '}
+        <strong>{computed.trueProof.toFixed(1)}</strong> proof ({computed.abv.toFixed(2)}% ABV)
+      </>,
+    );
+    steps.push(<>27 CFR §30.61 · rounded to the nearest tenth of a proof.</>);
+    if (engine.warnings.length > 0) {
+      steps.push(<>{engine.warnings[0]}</>);
+    }
+    return steps;
+  }, [computed, tempUnit]);
+
+  const saveToLog = () => {
+    if (!computed || computed.error || !('trueProof' in computed) || computed.trueProof == null || computed.abv == null) {
+      return;
+    }
+    const { trueProof, abv } = computed;
+    pushSpiritCalcLog({
+      tool: 'true-proof',
+      toolLabel: 'True proof',
+      headline: `${trueProof.toFixed(1)} proof at 60 °F`,
+      subline: `${abv.toFixed(2)}% ABV`,
+      inputs: {
+        hydrometer: observed,
+        scale,
+        temperature: sampleTemp,
+        tempUnit,
+        trueProof: trueProof.toFixed(1),
+        abv: abv.toFixed(2),
+      },
+      steps: workSteps.map((step) => (typeof step === 'string' ? step : 'See calculator')),
+    });
+    onSaved();
+  };
 
   return (
-    <div className="card gauge-known hydrometer-correction-panel" data-testid="hydrometer-correction-panel">
-      <h3>Hydrometer &amp; temperature</h3>
-      <p className="field-hint">
-        Enter what the hydrometer shows in the sample and the sample temperature. The calculator returns
-        the <strong>actual proof and ABV at {STANDARD_GAUGING_TEMP_F} °F</strong> (TTB Gauging Manual Table 1 slope)
-        for gauging and records.
+    <>
+      <ProofScale
+        proof={
+          computed && !computed.error && 'trueProof' in computed && computed.trueProof != null
+            ? computed.trueProof
+            : null
+        }
+      />
+      <div className="spirit-calc-panel gauge-known hydrometer-correction-panel" data-testid="hydrometer-correction-panel">
+        <h2>True proof</h2>
+        <p className="spirit-calc-panel-lead">
+          Hydrometer reading and temperature to true proof at 60 °F. Every answer lists the steps so you can check
+          them against the Gauging Manual.
+        </p>
+        <div className="measure-mode-buttons" style={{ marginBottom: '1rem' }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${scale === 'proof' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setScale('proof')}
+          >
+            Hydrometer in proof
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${scale === 'abv' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setScale('abv')}
+          >
+            Hydrometer in ABV %
+          </button>
+        </div>
+        <div className="hydrometer-correction-fields">
+          <div className="form-group">
+            <label htmlFor="hydrometer-observed">
+              {scale === 'proof' ? 'Observed proof (at sample temp)' : 'Observed ABV % (at sample temp)'}
+            </label>
+            <input
+              id="hydrometer-observed"
+              data-testid="hydrometer-observed"
+              type="number"
+              step="0.1"
+              min={0}
+              max={scale === 'abv' ? MAX_ENTERED_ABV : undefined}
+              value={observed}
+              onChange={(e) => setObserved(scale === 'abv' ? limitAbvInput(e.target.value) : e.target.value)}
+              placeholder={scale === 'proof' ? 'e.g. 124.0' : 'e.g. 62.0'}
+            />
+          </div>
+          <div className="form-group">
+            <label htmlFor="hydrometer-temp">
+              Sample temperature ({tempUnit === 'F' ? '°F' : '°C'})
+            </label>
+            <LinkInputRow tempUnit={tempUnit} setTempUnit={setTempUnit}>
+              <input
+                id="hydrometer-temp"
+                data-testid="hydrometer-temp"
+                type="number"
+                step="0.1"
+                value={sampleTemp}
+                onChange={(e) => setSampleTemp(e.target.value)}
+                placeholder={tempUnit === 'F' ? '72' : '22'}
+              />
+            </LinkInputRow>
+          </div>
+        </div>
+        {computed?.error && (
+          <p className="field-hint" style={{ color: 'var(--danger)' }}>{computed.error}</p>
+        )}
+        {computed && !computed.error && 'engine' in computed && (
+          <div data-testid="hydrometer-correction-result">
+            <h3 style={{ fontSize: '0.95rem', margin: '1rem 0 0.5rem' }}>Show your work</h3>
+            <SpiritShowWork steps={workSteps} />
+            <div className="spirit-calc-actions">
+              <button type="button" className="btn btn-primary btn-sm" onClick={saveToLog}>
+                Save to log
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+function LinkInputRow({
+  tempUnit,
+  setTempUnit,
+  children,
+}: {
+  tempUnit: 'F' | 'C';
+  setTempUnit: (u: 'F' | 'C') => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="amount-unit-row">
+      {children}
+      <select
+        value={tempUnit}
+        onChange={(e) => setTempUnit(e.target.value as 'F' | 'C')}
+        aria-label="Temperature unit"
+      >
+        <option value="F">°F</option>
+        <option value="C">°C</option>
+      </select>
+    </div>
+  );
+}
+
+function SpiritCalcBench({
+  onSelect,
+  logTick,
+}: {
+  onSelect: (tab: CalculatorTab) => void;
+  logTick: number;
+}) {
+  void logTick;
+  const lastProof = latestTrueProofFromLog();
+  const snippets = (['true-proof', 'proof-down', 'gauge', 'conversions'] as SpiritCalcToolId[]).map((tool) => ({
+    tool,
+    entry: latestLogForTool(tool),
+  }));
+
+  return (
+    <>
+      <ProofScale proof={lastProof?.proof ?? null} />
+      <div className="spirit-calc-panel">
+        <h2>The bench</h2>
+        <p className="spirit-calc-panel-lead">
+          Your last true proof on the scale, plus the latest result from each tool — like StillProof&apos;s bench view.
+        </p>
+        <div className="spirit-bench-grid">
+          {snippets.map(({ tool, entry }) => (
+            <button
+              key={tool}
+              type="button"
+              className="spirit-bench-card"
+              style={{ cursor: 'pointer', textAlign: 'left', width: '100%' }}
+              onClick={() => onSelect(tool === 'conversions' ? 'conversions' : tool)}
+            >
+              <p className="spirit-bench-card-label">{entry?.toolLabel ?? tool}</p>
+              <p className="spirit-bench-card-value">
+                {entry?.headline ?? 'No saved result yet'}
+              </p>
+              {entry?.subline && <p className="spirit-bench-card-meta">{entry.subline}</p>}
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ProofAbvConverter() {
+  const [proofIn, setProofIn] = useState('100');
+  const proof = parseFloat(proofIn);
+  const abv = Number.isFinite(proof) ? abvFromProof(proof) : null;
+  const [abvIn, setAbvIn] = useState('50');
+  const abvParsed = parseFloat(abvIn);
+  const proofFromAbvVal = Number.isFinite(abvParsed) ? proofFromAbv(abvParsed) : null;
+
+  return (
+    <div className="spirit-conv-section">
+      <h3>Proof ↔ ABV</h3>
+      <div className="spirit-conv-proof-row">
+        <div className="form-group">
+          <label>Proof</label>
+          <input
+            type="number"
+            step="0.1"
+            value={proofIn}
+            onChange={(e) => {
+              setProofIn(e.target.value);
+              const p = parseFloat(e.target.value);
+              if (Number.isFinite(p)) setAbvIn(abvFromProof(p).toFixed(2));
+            }}
+          />
+        </div>
+        <span className="field-hint" style={{ paddingBottom: '0.5rem' }}>⇄</span>
+        <div className="form-group">
+          <label>ABV %</label>
+          <input
+            type="number"
+            step="0.01"
+            value={abvIn}
+            onChange={(e) => {
+              const next = limitAbvInput(e.target.value);
+              setAbvIn(next);
+              const a = parseFloat(next);
+              if (Number.isFinite(a)) setProofIn(proofFromAbv(a).toFixed(1));
+            }}
+          />
+        </div>
+      </div>
+      {Number.isFinite(proof) && proofFromAbvVal != null && (
+        <p className="field-hint">{proof.toFixed(1)} proof = {abv!.toFixed(2)}% ABV (US definition).</p>
+      )}
+    </div>
+  );
+}
+
+function TemperatureConverter() {
+  const [value, setValue] = useState('72');
+  const [from, setFrom] = useState<'F' | 'C'>('F');
+  const n = parseFloat(value);
+  const other = Number.isFinite(n)
+    ? (from === 'F' ? fahrenheitToCelsius(n) : celsiusToFahrenheit(n))
+    : null;
+
+  return (
+    <div className="spirit-conv-section">
+      <h3>°F ↔ °C</h3>
+      <div className="amount-unit-row" style={{ maxWidth: '20rem' }}>
+        <input type="number" step="0.1" value={value} onChange={(e) => setValue(e.target.value)} />
+        <select value={from} onChange={(e) => setFrom(e.target.value as 'F' | 'C')}>
+          <option value="F">°F</option>
+          <option value="C">°C</option>
+        </select>
+      </div>
+      {other != null && (
+        <p className="field-hint" style={{ marginTop: '0.5rem' }}>
+          = {other.toFixed(2)} {from === 'F' ? '°C' : '°F'}
+          {from === 'F' && Math.abs(n - STANDARD_GAUGING_TEMP_F) < 0.05 && ' (TTB standard)'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SpiritCalcLogPanel({ logTick, onRefresh }: { logTick: number; onRefresh: () => void }) {
+  void logTick;
+  const entries = listSpiritCalcLog();
+
+  return (
+    <div className="spirit-calc-panel">
+      <h2>Log</h2>
+      <p className="spirit-calc-panel-lead">
+        Latest ten results on this browser, with inputs kept alongside — like StillProof&apos;s log.
       </p>
-      <div className="measure-mode-buttons" style={{ marginBottom: '1rem' }}>
-        <button
-          type="button"
-          className={`btn btn-sm ${scale === 'proof' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setScale('proof')}
-        >
-          Hydrometer in proof
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${scale === 'abv' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setScale('abv')}
-        >
-          Hydrometer in ABV %
-        </button>
-      </div>
-      <div className="hydrometer-correction-fields">
-        <div className="form-group">
-          <label htmlFor="hydrometer-observed">
-            {scale === 'proof' ? 'Observed proof (at sample temp)' : 'Observed ABV % (at sample temp)'}
-          </label>
-          <input
-            id="hydrometer-observed"
-            data-testid="hydrometer-observed"
-            type="number"
-            step="0.1"
-            min={0}
-            max={scale === 'abv' ? MAX_ENTERED_ABV : undefined}
-            value={observed}
-            onChange={(e) => setObserved(scale === 'abv' ? limitAbvInput(e.target.value) : e.target.value)}
-            placeholder={scale === 'proof' ? 'e.g. 80.3' : 'e.g. 40.2'}
-          />
-        </div>
-        <div className="form-group">
-          <label htmlFor="hydrometer-temp">Sample temperature (°F)</label>
-          <input
-            id="hydrometer-temp"
-            data-testid="hydrometer-temp"
-            type="number"
-            step="0.1"
-            value={sampleTempF}
-            onChange={(e) => setSampleTempF(e.target.value)}
-            placeholder="60"
-          />
-        </div>
-      </div>
-      {parsed && (
-        <div className="wizard-result-banner hydrometer-correction-result" data-testid="hydrometer-correction-result">
-          <p style={{ margin: 0 }}>
-            Observed:{' '}
-            <strong>{parsed.observedProof.toFixed(1)} proof</strong>
-            {' '}({parsed.observedAbv.toFixed(2)}% ABV) at {parsed.temp.toFixed(1)} °F
-          </p>
-          <p style={{ margin: '0.5rem 0 0' }}>
-            Actual at {STANDARD_GAUGING_TEMP_F} °F:{' '}
-            <strong>{parsed.correction.correctedProof.toFixed(1)} proof</strong>
-            {' '}({parsed.correction.correctedAbv.toFixed(2)}% ABV)
-          </p>
-          {!parsed.correction.applied && (
-            <p className="field-hint" style={{ margin: '0.5rem 0 0' }}>
-              Sample is at {STANDARD_GAUGING_TEMP_F} °F; no temperature correction was applied.
-            </p>
-          )}
-          {parsed.correction.applied && (
-            <p className="field-hint abv-temp-note" style={{ margin: '0.5rem 0 0' }}>
-              Use the {STANDARD_GAUGING_TEMP_F} °F values for Table No. 3 gauging and for saving strength in the app.
-              For sugared or flavored spirits this is apparent proof, not true proof.
-            </p>
-          )}
+      {entries.length === 0 ? (
+        <p className="field-hint">Save a true proof or other result to start the log.</p>
+      ) : (
+        <ul className="spirit-log-list">
+          {entries.map((row: SpiritCalcLogEntry) => (
+            <li key={row.id} className="spirit-log-item">
+              <div className="spirit-log-item-head">
+                <span className="spirit-log-item-title">{row.toolLabel}</span>
+                <span className="spirit-log-item-time">{formatLogTime(row.savedAt)}</span>
+              </div>
+              <p className="spirit-log-item-summary">
+                <strong>{row.headline}</strong>
+                {row.subline ? ` · ${row.subline}` : ''}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {entries.length > 0 && (
+        <div className="spirit-calc-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => { clearSpiritCalcLog(); onRefresh(); }}
+          >
+            Clear log
+          </button>
         </div>
       )}
     </div>
   );
 }
 
+function InternationalStrengthNote() {
+  return (
+    <div className="spirit-calc-panel">
+      <h2>International strength (20 °C)</h2>
+      <p className="spirit-international-note">
+        StillProof includes OIML R 22 alcoholometry at 20 °C. CSC Distillery Tracker is built on the US TTB Gauging
+        Manual at 60 °F (Tables 1, 3, and 6). Use <strong>True proof</strong> and <strong>Gauge</strong> here for
+        domestic records; international litres-at-20 °C is not implemented in this web app yet.
+      </p>
+    </div>
+  );
+}
+
+function CombinedConvertersPanel() {
+  return (
+    <div className="spirit-calc-panel">
+      <h2>Conversions</h2>
+      <p className="spirit-calc-panel-lead">
+        Proof, ABV, temperature, volume, and weight — the everyday unit switches from StillProof&apos;s converter.
+      </p>
+      <ProofAbvConverter />
+      <TemperatureConverter />
+      <div className="spirit-conv-section">
+        <VolumeConverter />
+      </div>
+      <div className="spirit-conv-section">
+        <WeightConverter />
+      </div>
+    </div>
+  );
+}
+
+function ProofDownTool() {
+  return (
+    <>
+      <div className="spirit-calc-panel" style={{ marginBottom: '1rem' }}>
+        <h2>Proof down</h2>
+        <p className="spirit-calc-panel-lead">
+          Water to reach a target proof, including volume lost to contraction — what you will not see on the sight glass.
+        </p>
+      </div>
+      <AlcoholDilutionCalculator />
+    </>
+  );
+}
+
+const SPIRIT_CALC_TOOLS: { id: CalculatorTab; title: string; desc: string; testId?: string }[] = [
+  { id: 'bench', title: 'Bench', desc: 'Last readings at a glance' },
+  { id: 'true-proof', title: 'True proof', desc: 'Hydrometer → 60 °F', testId: 'spirit-calc-tab-hydrometer' },
+  { id: 'proof-down', title: 'Proof down', desc: 'Water & contraction' },
+  { id: 'gauge', title: 'Gauge', desc: 'Proof gallons & weight' },
+  { id: 'conversions', title: 'Conversions', desc: 'Units & proof/ABV' },
+  { id: 'log', title: 'Log', desc: 'Latest ten results' },
+  { id: 'international', title: 'International', desc: '20 °C note' },
+];
+
 export function SpiritWeightCalculator() {
-  const [tab, setTab] = useState<CalculatorTab>('gauging');
+  const [tab, setTab] = useState<CalculatorTab>('bench');
+  const [logTick, setLogTick] = useState(0);
+  const bumpLog = useCallback(() => setLogTick((n) => n + 1), []);
+  const [, setLiveBenchProof] = useState<number | null>(null);
   const [inputMode, setInputMode] = useState<InputMode>('weight');
   const [weightUnit, setWeightUnit] = useState<WeightUnit>('lb');
   const [volumeUnit, setVolumeUnit] = useState<VolumeUnit>('gal');
@@ -859,92 +1229,64 @@ export function SpiritWeightCalculator() {
   ]);
 
   return (
-    <div className="page">
-      <div className="page-header">
-        <div>
-          <h1>Spirit Calculator</h1>
-          <p className="page-subtitle">
-            TTB Table No. 3 gauging, alcohol dilution, density and sugar concentration, batch correction, and plain volume and weight conversion. Enter observed ABV and sample temperature where applicable; gauging values are corrected to 60 °F before use.
-          </p>
+    <div className="page spirit-calc-page">
+      <header className="spirit-calc-hero">
+        <h1>Spirit Calculator</h1>
+        <p className="spirit-calc-hero-tagline">
+          The proofing bench — TTB tables, every step shown. Layout inspired by StillProof.
+        </p>
+      </header>
+
+      <nav className="spirit-calc-tool-grid" aria-label="Calculator tools">
+        {SPIRIT_CALC_TOOLS.map((tool) => (
+          <button
+            key={tool.id}
+            type="button"
+            data-testid={tool.testId}
+            className={`spirit-calc-tool-btn${tab === tool.id ? ' active' : ''}`}
+            onClick={() => setTab(tool.id)}
+          >
+            <span className="spirit-calc-tool-btn-title">{tool.title}</span>
+            <span className="spirit-calc-tool-btn-desc">{tool.desc}</span>
+          </button>
+        ))}
+      </nav>
+
+      {tab === 'bench' && (
+        <SpiritCalcBench onSelect={setTab} logTick={logTick} />
+      )}
+      {tab === 'true-proof' && (
+        <TrueProofTool onSaved={bumpLog} onLiveProof={setLiveBenchProof} />
+      )}
+      {tab === 'proof-down' && <ProofDownTool />}
+      {tab === 'conversions' && <CombinedConvertersPanel />}
+      {tab === 'log' && <SpiritCalcLogPanel logTick={logTick} onRefresh={bumpLog} />}
+      {tab === 'international' && <InternationalStrengthNote />}
+      {tab === 'concentration' && (
+        <div className="spirit-calc-panel">
+          <ConcentrationPanel />
         </div>
-      </div>
-
-      <div className="measure-mode-buttons" style={{ marginBottom: '1rem' }}>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'gauging' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('gauging')}
-        >
-          Weight &amp; gauging
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'hydrometer' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('hydrometer')}
-          data-testid="spirit-calc-tab-hydrometer"
-        >
-          Hydrometer &amp; temp
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'dilution' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('dilution')}
-        >
-          Alcohol dilution
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'concentration' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('concentration')}
-        >
-          Density &amp; sugar
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'correction' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('correction')}
-        >
-          Batch correction
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'volume' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('volume')}
-        >
-          Volume converter
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${tab === 'weight' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={() => setTab('weight')}
-        >
-          Weight converter
-        </button>
-      </div>
-
-      {tab === 'hydrometer' ? (
-        <HydrometerCorrectionPanel />
-      ) : tab === 'dilution' ? (
-        <AlcoholDilutionCalculator />
-      ) : tab === 'concentration' ? (
-        <ConcentrationPanel />
-      ) : tab === 'correction' ? (
-        <BatchCorrectionPanel />
-      ) : tab === 'volume' ? (
-        <VolumeConverter />
-      ) : tab === 'weight' ? (
-        <WeightConverter />
-      ) : (
+      )}
+      {tab === 'correction' && (
+        <div className="spirit-calc-panel">
+          <BatchCorrectionPanel />
+        </div>
+      )}
+      {tab === 'gauge' && (
         <>
-          <div className="card gauge-known">
-            <h3>What do you know?</h3>
+          <ProofScale proof={proof > 0 ? proof : null} label="Strength used for Table No. 3" />
+          <div className="spirit-calc-panel gauge-known">
+            <h2>Gauge</h2>
+            <p className="spirit-calc-panel-lead">
+              Proof gallons, wine gallons, and weight from what you know — Table No. 3 at 60 °F (StillProof Pro-style gauge).
+            </p>
             <div className="measure-mode-buttons" style={{ marginBottom: '1rem' }}>
               <button
                 type="button"
                 className={`btn btn-sm ${inputMode === 'weight' && !useWeighing ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={() => { setInputMode('weight'); setUseWeighing(false); }}
               >
-                Weight
+                Weight (Table 4 / 5)
               </button>
               <button
                 type="button"
@@ -1028,6 +1370,18 @@ export function SpiritWeightCalculator() {
             temperatureCorrected={temperatureCorrection?.applied ?? false}
           />
         </>
+      )}
+
+      {tab === 'bench' && (
+        <details className="spirit-calc-more" style={{ marginTop: '1.25rem' }}>
+          <summary>More tools (density, batch correction)</summary>
+          <div className="spirit-calc-panel" style={{ marginTop: '0.75rem' }}>
+            <ConcentrationPanel />
+          </div>
+          <div className="spirit-calc-panel" style={{ marginTop: '0.75rem' }}>
+            <BatchCorrectionPanel />
+          </div>
+        </details>
       )}
     </div>
   );
