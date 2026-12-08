@@ -1325,6 +1325,8 @@ describe('PostgreSQL production modules', () => {
       abv: 65,
       transfer_date: '2026-10-23',
       notes: '',
+      assigned_user_id: 1,
+      assigned_user_name: 'Admin',
     });
     const base = engine.productionRevision();
     const results = await Promise.allSettled([
@@ -2248,6 +2250,8 @@ describe('PostgreSQL production modules', () => {
       abv: 40,
       transfer_date: '2026-10-26',
       notes: 'Into spirit',
+      assigned_user_id: 1,
+      assigned_user_name: 'Admin',
     }]);
     await save('updateEquipmentMaintenance', [extraId, 'repair_note', 'Worn gasket', 1, 'Admin']);
 

@@ -1794,6 +1794,7 @@ function migrateAdvancedBlending(): void {
   migrateInventoryCostHistory();
   migrateDistillationGinRecipeId();
   migrateHoldingTankTransferLiquidLabel();
+  migrateHoldingTankTransferAssignee();
   migrateTankReadingLiquidLabel();
   migrateDistillerySettings();
   migrateBottlingMeasuredAbvColumns();
@@ -1836,6 +1837,12 @@ function migrateHoldingTankTransferLiquidLabel(): void {
   if (!hasColumn) {
     db.run(`ALTER TABLE holding_tank_transfers ADD COLUMN liquid_label TEXT NOT NULL DEFAULT ''`);
   }
+}
+
+function migrateHoldingTankTransferAssignee(): void {
+  if (!db) return;
+  addColumnIfMissing('holding_tank_transfers', 'assigned_user_id', 'INTEGER');
+  addColumnIfMissing('holding_tank_transfers', 'assigned_user_name', "TEXT NOT NULL DEFAULT ''");
 }
 
 function migrateInventoryUsageLog(): void {

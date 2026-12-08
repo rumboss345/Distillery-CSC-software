@@ -60,6 +60,8 @@ describe('setting a tank volume', () => {
       abv: 60,
       transfer_date: '2026-11-03',
       notes: '',
+      assigned_user_id: 1,
+      assigned_user_name: 'Test',
     });
     db.run(`UPDATE holding_tank_transfers SET created_at = '2026-11-03 09:00:00'`);
     expect(holdingTankContentsLabel(2)).toBe('Rum Run · Tails');

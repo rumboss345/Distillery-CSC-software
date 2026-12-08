@@ -485,6 +485,8 @@ CREATE TABLE IF NOT EXISTS holding_tank_transfers (
   transfer_date TEXT NOT NULL,
   notes TEXT NOT NULL DEFAULT '',
   liquid_label TEXT NOT NULL DEFAULT '',
+  assigned_user_id INTEGER,
+  assigned_user_name TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
