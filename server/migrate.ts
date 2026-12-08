@@ -678,6 +678,19 @@ export async function migrateDatabase(): Promise<void> {
       );
       await client.query(`INSERT INTO schema_migrations (version) VALUES ('039')`);
     }
+    const tankTransferAssigneeMigration = await client.query(
+      'SELECT version FROM schema_migrations WHERE version = $1',
+      ['040'],
+    );
+    if (tankTransferAssigneeMigration.rowCount === 0) {
+      await client.query(
+        'ALTER TABLE holding_tank_transfers ADD COLUMN IF NOT EXISTS assigned_user_id INTEGER',
+      );
+      await client.query(
+        `ALTER TABLE holding_tank_transfers ADD COLUMN IF NOT EXISTS assigned_user_name TEXT NOT NULL DEFAULT ''`,
+      );
+      await client.query(`INSERT INTO schema_migrations (version) VALUES ('040')`);
+    }
     await client.query(`
       INSERT INTO inventory_categories (name)
       SELECT 'botanicals'

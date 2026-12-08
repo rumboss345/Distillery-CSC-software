@@ -438,6 +438,8 @@ export interface HoldingTankTransfer {
   notes: string;
   /** Product / cut phrase withdrawn from the source when this transfer was saved. */
   liquid_label?: string;
+  assigned_user_id: number | null;
+  assigned_user_name: string | null;
   created_at: string;
 }
 

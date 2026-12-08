@@ -227,11 +227,13 @@ export function buildLiquidMovements(
     dest_id: number | null;
     liquid_label: string;
     notes: string;
+    assigned_user_name: string;
   }>(`
     SELECT t.id, COALESCE(t.created_at, t.transfer_date) as occurred_at, t.spirit_type,
            t.volume_gal, t.abv, src.name as source_name, dest.name as dest_name,
            t.source_tank_equipment_id as source_id, t.dest_tank_equipment_id as dest_id,
-           COALESCE(t.liquid_label, '') as liquid_label, COALESCE(t.notes, '') as notes
+           COALESCE(t.liquid_label, '') as liquid_label, COALESCE(t.notes, '') as notes,
+           COALESCE(t.assigned_user_name, '') as assigned_user_name
     FROM holding_tank_transfers t
     JOIN floor_equipment src ON src.id = t.source_tank_equipment_id
     LEFT JOIN floor_equipment dest ON dest.id = t.dest_tank_equipment_id
@@ -252,7 +254,7 @@ export function buildLiquidMovements(
       volume_gal: t.volume_gal,
       abv: t.abv,
       laa_gal: laaGalFromVolumeAbv(t.volume_gal, t.abv),
-      user_label: '—',
+      user_label: t.assigned_user_name.trim() || '—',
       reference: `Transfer ${t.id}`,
       notes: t.notes.trim(),
     });

@@ -3445,6 +3445,13 @@ export function saveHoldingTankTransfer(
   if (transfer.volume_gal <= 0) {
     throw new Error('Transfer volume must be greater than zero.');
   }
+  if (!transfer.assigned_user_id) {
+    throw new Error('Select the employee who performed this transfer.');
+  }
+  const assigneeName = transfer.assigned_user_name?.trim();
+  if (!assigneeName) {
+    throw new Error('Select the employee who performed this transfer.');
+  }
   assertEnteredAbv(transfer.abv, 'Transfer ABV');
   assertSpiritTransferVessel(transfer.source_tank_equipment_id, 'source');
   assertEquipmentUsableForProduction(transfer.source_tank_equipment_id, 'Source tank');
@@ -3472,8 +3479,8 @@ export function saveHoldingTankTransfer(
   );
   insertRow(
     `INSERT INTO holding_tank_transfers
-      (spirit_type, source_tank_equipment_id, dest_tank_equipment_id, volume_gal, abv, transfer_date, notes, liquid_label)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      (spirit_type, source_tank_equipment_id, dest_tank_equipment_id, volume_gal, abv, transfer_date, notes, liquid_label, assigned_user_id, assigned_user_name)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       withdrawn.blended ? 'blended' : transfer.spirit_type ?? 'low_wines',
       transfer.source_tank_equipment_id,
@@ -3483,6 +3490,8 @@ export function saveHoldingTankTransfer(
       transfer.transfer_date,
       transfer.notes,
       withdrawn.label,
+      transfer.assigned_user_id,
+      assigneeName,
     ],
   );
   syncHoldingTankStatuses();

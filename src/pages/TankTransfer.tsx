@@ -7,6 +7,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useEquipmentReturn } from '../lib/equipment-return';
 import { CollapsibleSection } from '../components/CollapsibleSection';
 import { useAuth } from '../context/AuthContext';
+import { AssigneeCell, AssigneeSelect } from '../components/AssigneeSelect';
+import { defaultAssignee } from '../lib/assignee';
+import type { AuthUser } from '../lib/auth-api';
 import { userHasPermission } from '../lib/permissions';
 import { isOwnerRole } from '../lib/roles';
 import { tankSetVolumeRequiresOwnerAck } from '../lib/tank-set-volume-notify';
@@ -96,17 +99,22 @@ const tankContentsSummary = (tankId: number, volumeGal: number): string => {
   return cutType.charAt(0).toUpperCase() + cutType.slice(1);
 };
 
-const emptyTransferForm = () => ({
-  source_equipment_type: '',
-  dest_equipment_type: '',
-  source_tank_equipment_id: 0,
-  dest_tank_equipment_id: 0,
-  volume_gal: 0,
-  observed_abv: '',
-  sample_temp_f: '60',
-  transfer_date: localIsoDate(),
-  notes: '',
-});
+const emptyTransferForm = (user: AuthUser | null = null) => {
+  const assignee = defaultAssignee(user);
+  return {
+    source_equipment_type: '',
+    dest_equipment_type: '',
+    source_tank_equipment_id: 0,
+    dest_tank_equipment_id: 0,
+    volume_gal: 0,
+    observed_abv: '',
+    sample_temp_f: '60',
+    transfer_date: localIsoDate(),
+    notes: '',
+    assigned_user_id: assignee.assigned_user_id,
+    assigned_user_name: assignee.assigned_user_name,
+  };
+};
 
 const emptyFermenterForm = () => ({
   source_equipment_id: 0,
@@ -227,7 +235,7 @@ export function TankTransfer() {
     }
   };
   const [showTransferForm, setShowTransferForm] = useState(false);
-  const [transferForm, setTransferForm] = useState(emptyTransferForm);
+  const [transferForm, setTransferForm] = useState(() => emptyTransferForm(user ?? null));
   const [showFermenterForm, setShowFermenterForm] = useState(false);
   const [fermenterForm, setFermenterForm] = useState(emptyFermenterForm);
   const [showWaterDown, setShowWaterDown] = useState(false);
@@ -340,8 +348,8 @@ export function TankTransfer() {
 
   const openTransferForm = (planDate?: string) => {
     let form = {
-      ...emptyTransferForm(),
-      transfer_date: planDate ?? emptyTransferForm().transfer_date,
+      ...emptyTransferForm(user ?? null),
+      transfer_date: planDate ?? localIsoDate(),
     };
     if (sourceTanksForTransfer.length === 1) {
       form = applySourceTankToForm(form, sourceTanksForTransfer[0].id);
@@ -352,7 +360,7 @@ export function TankTransfer() {
 
   const openTransferFromTank = (tankId: number) => {
     if (sourceTankVolumeGal(tankId) <= 0) return;
-    setTransferForm(applySourceTankToForm(emptyTransferForm(), tankId));
+    setTransferForm(applySourceTankToForm(emptyTransferForm(user ?? null), tankId));
     setShowTransferForm(true);
   };
 
@@ -404,8 +412,8 @@ export function TankTransfer() {
       openFermenterTransfer(fermenter, plan?.date || undefined);
     } else {
       let form = {
-        ...emptyTransferForm(),
-        transfer_date: plan?.date ?? emptyTransferForm().transfer_date,
+        ...emptyTransferForm(user ?? null),
+        transfer_date: plan?.date ?? localIsoDate(),
       };
       if (fromSource) {
         form = applySourceTankToForm(form, sourceId);
@@ -495,6 +503,10 @@ export function TankTransfer() {
       alert('Enter the volume to transfer.');
       return;
     }
+    if (!transferForm.assigned_user_id) {
+      alert('Select the employee who performed this transfer.');
+      return;
+    }
     const sendingStillage = transferSourceIsStillage(transferForm.source_tank_equipment_id);
     const abvToSave = sendingStillage
       ? (transferCorrectedAbv != null && transferCorrectedAbv > 0 ? transferCorrectedAbv : 0)
@@ -539,6 +551,8 @@ export function TankTransfer() {
         abv: abvToSave ?? 0,
         transfer_date: transferForm.transfer_date,
         notes: transferForm.notes,
+        assigned_user_id: transferForm.assigned_user_id,
+        assigned_user_name: transferForm.assigned_user_name,
       });
       finishForm(setShowTransferForm);
       refresh();
@@ -1296,6 +1310,7 @@ export function TankTransfer() {
                   <th>To</th>
                   <th className="num">Volume</th>
                   <th className="num">ABV</th>
+                  <th>Employee</th>
                   <th>Notes</th>
                   <th></th>
                 </tr>
@@ -1312,6 +1327,7 @@ export function TankTransfer() {
                     <td>{t.dest_tank_name ?? 'Discarded'}</td>
                     <td className="num">{t.volume_gal.toFixed(1)} gal</td>
                     <td className="num">{t.abv.toFixed(1)}%</td>
+                    <td><AssigneeCell name={t.assigned_user_name} /></td>
                     <td>{t.notes || '—'}</td>
                     <td><button type="button" className="btn btn-sm btn-ghost" onClick={() => handleDeleteTransfer(t.id)}>Delete</button></td>
                   </tr>
@@ -1330,6 +1346,22 @@ export function TankTransfer() {
               <DatePicker
                 value={transferForm.transfer_date}
                 onChange={(transfer_date) => setTransferForm({ ...transferForm, transfer_date })}
+              />
+            </div>
+            <div className="form-group full-width">
+              <label htmlFor="transfer-assignee">Employee</label>
+              <AssigneeSelect
+                id="transfer-assignee"
+                value={{
+                  assigned_user_id: transferForm.assigned_user_id,
+                  assigned_user_name: transferForm.assigned_user_name,
+                }}
+                onChange={(next) => setTransferForm({
+                  ...transferForm,
+                  assigned_user_id: next.assigned_user_id,
+                  assigned_user_name: next.assigned_user_name,
+                })}
+                required
               />
             </div>
             <div className="form-group full-width">
