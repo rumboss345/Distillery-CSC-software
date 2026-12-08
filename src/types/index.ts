@@ -284,6 +284,10 @@ export interface DistillationRun {
   alcohol_charge_basis?: 'charge' | 'proofed_spirit' | 'estimated_brix' | null;
   /** Measured spirit alcohol minus tank book alcohol on a tank draw (gain when positive). */
   charge_source_alcohol_variance_gal?: number | null;
+  /** When a tank charge was committed to the still (run set to running). */
+  charge_committed_at?: string | null;
+  /** Spirit label committed to the still from the source tank(s). */
+  charge_liquid_label?: string | null;
   /** Gallons of tails drawn when this charge was proofed. Null when charged as-is. */
   proof_spirit_gal?: number | null;
   /** ABV of the tails before proofing water. */

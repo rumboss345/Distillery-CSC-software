@@ -43,6 +43,13 @@ import type { MonthlyProduction } from '../lib/reporting/productivity';
 import { buildTankHistory } from '../lib/reporting/tank-history';
 import { isFermenterSourcedRun, isSpiritStyleRun, isTankSourcedRun, runTypeLabel, stillChargeSourcePhrase } from '../lib/distillation-run-types';
 import { DISTILLATION_SOURCE_TANK_REQUIRED } from '../lib/distillation-source-tanks';
+import {
+  DISTILLATION_CHARGE_DRAWN_AT_RUN_SQL,
+  DISTILLATION_CHARGE_DRAWN_AT_SQL,
+  type DistillationChargeReturnInput,
+  distillationRunNeedsChargeReturn,
+  distillationTankChargeCommitted,
+} from '../lib/distillation-tank-charge-commit';
 import { activeGinBotanicals, ginBotanicalPlaceError, normalizeBotanicalWeightUnit } from '../lib/gin-botanicals';
 import { preparedIngredientName } from '../lib/quick-ingredient';
 import type { InventoryAdjustSource } from '../lib/inventory-usage';
@@ -103,7 +110,7 @@ import {
   fermentersForStartBrixLog,
   parseFermentationReadyMaxBrix,
 } from '../lib/fermentation';
-import { eventDateWhenLeavingPlanned, localIsoDate } from '../lib/planned-event-date';
+import { eventDateWhenLeavingPlanned, localIsoDate, localIsoDateTime } from '../lib/planned-event-date';
 import { choosePlannedFermenterRun } from '../lib/planned-fermenter-distillation';
 import { deleteStatusDateLog, recordStatusDateLog } from './status-logs';
 import { DISCARD_DESTINATION, fermenterTransferError } from '../lib/fermenter-transfer';
@@ -1823,14 +1830,16 @@ function computeHoldingTankContents(
       COALESCE(SUM(drawn_gal), 0) as volume_gal,
       COALESCE(SUM(drawn_gpa), 0) as gpa
     FROM (
-      SELECT s.volume_gal as drawn_gal, s.volume_gal * COALESCE(s.abv, 0) / 100.0 as drawn_gpa
+      SELECT s.volume_gal as drawn_gal, s.volume_gal * COALESCE(s.abv, 0) / 100.0 as drawn_gpa,
+        ${DISTILLATION_CHARGE_DRAWN_AT_SQL} as drawn_at
       FROM distillation_run_tank_sources s
       JOIN distillation_runs r ON r.id = s.distillation_run_id
       WHERE s.holding_tank_equipment_id = ?
         AND r.status IN ('running', 'complete')
         AND (? IS NULL OR r.id != ?)
       UNION ALL
-      SELECT ${TANK_CHARGE_DRAWN_GAL_SQL} as drawn_gal, ${TANK_CHARGE_DRAWN_GPA_SQL} as drawn_gpa
+      SELECT ${TANK_CHARGE_DRAWN_GAL_SQL} as drawn_gal, ${TANK_CHARGE_DRAWN_GPA_SQL} as drawn_gpa,
+        ${DISTILLATION_CHARGE_DRAWN_AT_RUN_SQL} as drawn_at
       FROM distillation_runs r
       WHERE r.source_holding_tank_equipment_id = ?
         AND r.status IN ('running', 'complete')
@@ -3161,19 +3170,19 @@ function tankLotsOnHand(tankId: number, asOf: string | null): { ins: TankLot[]; 
   }
 
   for (const row of queryAll<{ at: string; volume_gal: number }>(`
-    SELECT r.run_date as at, s.volume_gal
-    FROM distillation_run_tank_sources s
-    JOIN distillation_runs r ON r.id = s.distillation_run_id
-    WHERE s.holding_tank_equipment_id = ?
-      AND s.volume_gal > 0
-      AND r.status IN ('running', 'complete')
+      SELECT ${DISTILLATION_CHARGE_DRAWN_AT_SQL} as at, s.volume_gal
+      FROM distillation_run_tank_sources s
+      JOIN distillation_runs r ON r.id = s.distillation_run_id
+      WHERE s.holding_tank_equipment_id = ?
+        AND s.volume_gal > 0
+        AND r.status IN ('running', 'complete')
   `, [tankId])) {
     if (!within(row.at)) continue;
     outs.push({ at: row.at, volumeGal: row.volume_gal });
   }
 
   for (const row of queryAll<{ at: string; volume_gal: number }>(`
-    SELECT run_date as at, ${TANK_CHARGE_DRAWN_GAL_SQL} as volume_gal
+    SELECT ${DISTILLATION_CHARGE_DRAWN_AT_RUN_SQL} as at, ${TANK_CHARGE_DRAWN_GAL_SQL} as volume_gal
     FROM distillation_runs r
     WHERE r.source_holding_tank_equipment_id = ?
       AND r.status IN ('running', 'complete')
@@ -5346,10 +5355,123 @@ export function getDistillationRunTankSources(runId: number): DistillationTankSo
   return listDistillationTankSources().filter((row) => row.runId === runId);
 }
 
+export type { DistillationChargeReturnInput } from '../lib/distillation-tank-charge-commit';
+export const DISTILLATION_CHARGE_RETURN_REQUIRED = 'Choose where to return the charge that was committed to the still.';
+
+function liquidLabelForTankWithdrawal(tankId: number, volumeGal: number, at: string): string {
+  const { ins, outs } = tankLotsOnHand(tankId, instantBefore(at));
+  const remaining = applyTankWithdrawals(ins, outs);
+  annotateTransferLots(remaining, new Set());
+  const taken = consumeOldestLots(remaining, volumeGal);
+  return primaryTankLiquidLabel(taken) ?? '';
+}
+
+function distillChargeReturnSpiritType(runType: string): string {
+  const type = runType.trim().toLowerCase();
+  if (type === 'gin' || type === 'vodka') return type === 'gin' ? 'low_wines' : 'low_wines';
+  return 'low_wines';
+}
+
+function returnVolumeAndAbvFromTankSources(
+  run: DistillationRun,
+  sources: DistillationTankSourceRow[],
+): { volumeGal: number; abv: number } {
+  if (sources.length > 0) {
+    let volume = 0;
+    let alcohol = 0;
+    for (const row of sources) {
+      if (!(row.volumeGal > 0)) continue;
+      volume += row.volumeGal;
+      alcohol += row.volumeGal * (row.abv ?? 0);
+    }
+    return {
+      volumeGal: volume,
+      abv: volume > 0 ? alcohol / volume : (run.charge_abv ?? 0),
+    };
+  }
+  const proofed = (run.proof_water_gal ?? 0) > 0.001 && run.proof_spirit_gal != null && run.proof_spirit_gal > 0;
+  return {
+    volumeGal: proofed ? run.proof_spirit_gal! : run.charge_volume_gal,
+    abv: proofed ? (run.proof_spirit_abv ?? run.charge_abv ?? 0) : (run.charge_abv ?? 0),
+  };
+}
+
+function applyDistillationChargeReturn(
+  run: DistillationRun,
+  sources: DistillationTankSourceRow[],
+  input: DistillationChargeReturnInput,
+): void {
+  if (!(input.destTankId > 0)) throw new Error(DISTILLATION_CHARGE_RETURN_REQUIRED);
+  if (!input.assigned_user_id || !input.assigned_user_name?.trim()) {
+    throw new Error('Select the employee returning this charge.');
+  }
+  const primarySourceId = sources[0]?.tankId ?? run.source_holding_tank_equipment_id;
+  if (!primarySourceId) throw new Error('This run has no source tank to return from.');
+
+  const { volumeGal, abv } = returnVolumeAndAbvFromTankSources(run, sources);
+  if (!(volumeGal > 0)) {
+    runQuery(
+      `UPDATE distillation_runs SET charge_committed_at = NULL, charge_liquid_label = '' WHERE id = ?`,
+      [run.id],
+    );
+    runQuery('DELETE FROM distillation_run_tank_sources WHERE distillation_run_id = ?', [run.id]);
+    return;
+  }
+
+  const returnToSources = sources.length > 0
+    && sources.every((row) => row.tankId === input.destTankId);
+
+  if (!returnToSources) {
+    const label = run.charge_liquid_label?.trim() ?? '';
+    insertRow(
+      `INSERT INTO holding_tank_transfers
+        (spirit_type, source_tank_equipment_id, dest_tank_equipment_id, volume_gal, abv, transfer_date, notes, liquid_label, assigned_user_id, assigned_user_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        distillChargeReturnSpiritType(run.run_type),
+        primarySourceId,
+        input.destTankId,
+        volumeGal,
+        abv,
+        localIsoDate(new Date()),
+        `Returned from still · run ${run.batch_number}`,
+        label,
+        input.assigned_user_id,
+        input.assigned_user_name.trim(),
+      ],
+    );
+    runQuery('DELETE FROM distillation_run_tank_sources WHERE distillation_run_id = ?', [run.id]);
+  }
+
+  runQuery(
+    `UPDATE distillation_runs SET charge_committed_at = NULL, charge_liquid_label = '' WHERE id = ?`,
+    [run.id],
+  );
+}
+
+type TankSourceCommitMeta = Map<number, { label: string; at: string }>;
+
+function buildTankChargeCommitMeta(
+  sources: DistillationTankSourceInput[] | undefined,
+): { at: string; runLabel: string; byTank: TankSourceCommitMeta } | null {
+  if (!sources?.some((source) => source.tankId > 0 && source.volumeGal > 0)) return null;
+  const at = localIsoDateTime();
+  const byTank: TankSourceCommitMeta = new Map();
+  const labelParts: string[] = [];
+  for (const source of sources) {
+    if (!(source.tankId > 0) || !(source.volumeGal > 0)) continue;
+    const label = liquidLabelForTankWithdrawal(source.tankId, source.volumeGal, at);
+    byTank.set(source.tankId, { label, at });
+    if (label && !labelParts.includes(label)) labelParts.push(label);
+  }
+  return { at, runLabel: labelParts.join(' · '), byTank };
+}
+
 function persistDistillationTankSources(
   runId: number,
   runType: DistillationRunType,
   sources: DistillationTankSourceInput[] | undefined,
+  commitMeta?: TankSourceCommitMeta,
 ): void {
   if (!isTankSourcedRun(runType)) {
     runQuery('DELETE FROM distillation_run_tank_sources WHERE distillation_run_id = ?', [runId]);
@@ -5359,11 +5481,20 @@ function persistDistillationTankSources(
   runQuery('DELETE FROM distillation_run_tank_sources WHERE distillation_run_id = ?', [runId]);
   sources.forEach((source, index) => {
     if (!(source.tankId > 0) || !(source.volumeGal > 0)) return;
+    const meta = commitMeta?.get(source.tankId);
     insertRow(
       `INSERT INTO distillation_run_tank_sources
-        (distillation_run_id, holding_tank_equipment_id, volume_gal, abv, sort_order)
-       VALUES (?, ?, ?, ?, ?)`,
-      [runId, source.tankId, source.volumeGal, source.abv, index],
+        (distillation_run_id, holding_tank_equipment_id, volume_gal, abv, liquid_label, drawn_at, sort_order)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        runId,
+        source.tankId,
+        source.volumeGal,
+        source.abv,
+        meta?.label ?? '',
+        meta?.at ?? null,
+        index,
+      ],
     );
   });
 }
@@ -5455,8 +5586,9 @@ export function saveDistillationRun(
   id?: number,
   botanicals?: GinBotanicalInput[],
   tankSources?: DistillationTankSourceInput[],
+  chargeReturn?: DistillationChargeReturnInput,
 ): number {
-  const __remote = forwardProductionMutation('saveDistillationRun', [run, id, botanicals, tankSources]);
+  const __remote = forwardProductionMutation('saveDistillationRun', [run, id, botanicals, tankSources, chargeReturn]);
   if (__remote.forwarded) return __remote.value as never;
 
   assertEnteredAbv(run.charge_abv, 'Charge ABV');
@@ -5467,6 +5599,15 @@ export function saveDistillationRun(
   const previousRun = id
     ? queryOne<DistillationRun>('SELECT * FROM distillation_runs WHERE id = ?', [id])
     : null;
+  const priorTankSources = previousRun ? getDistillationRunTankSources(previousRun.id) : [];
+  let tankSourcesToPersist = tankSources;
+  if (previousRun && distillationRunNeedsChargeReturn(previousRun, run.status)) {
+    if (!chargeReturn) throw new Error(DISTILLATION_CHARGE_RETURN_REQUIRED);
+    const returnToSources = priorTankSources.length > 0
+      && priorTankSources.every((row) => row.tankId === chargeReturn.destTankId);
+    applyDistillationChargeReturn(previousRun, priorTankSources, chargeReturn);
+    if (!returnToSources) tankSourcesToPersist = [];
+  }
   const fermenterSourceForCharge = (() => {
     if (!isFermenterSourcedRun(runType) || !run.source_mash_batch_id || !run.source_fermenter_equipment_id) {
       return run.source_fermenter_equipment_id ?? null;
@@ -5545,11 +5686,18 @@ export function saveDistillationRun(
     ? { ...run, source_fermenter_equipment_id: fermenterSourceForCharge }
     : run;
   const fermenterSourceId = isFermenterSourcedRun(runType) ? fermenterSourceForCharge : null;
-  const chargeSourceAlcoholVariance = chargeSourceAlcoholVarianceForSave(runType, run, tankSources);
+  const chargeSourceAlcoholVariance = chargeSourceAlcoholVarianceForSave(runType, run, tankSourcesToPersist);
+  const commitNow = isTankSourcedRun(runType)
+    && runConsumesSource(run.status)
+    && (!previousRun?.charge_committed_at || previousRun.status === 'planned');
+  const commitBundle = commitNow ? buildTankChargeCommitMeta(tankSourcesToPersist) : null;
+  const commitMeta = commitBundle?.byTank;
+  const chargeCommittedAt = commitBundle?.at ?? previousRun?.charge_committed_at ?? null;
+  const chargeLiquidLabel = commitBundle?.runLabel ?? previousRun?.charge_liquid_label ?? '';
   let runId = id ?? 0;
   if (id) {
     runQuery(
-      `UPDATE distillation_runs SET batch_number=?, run_type=?, source_mash_batch_id=?, source_fermenter_equipment_id=?, source_holding_tank_equipment_id=?, dest_holding_tank_equipment_id=?, still_name=?, run_date=?, charge_volume_gal=?, charge_abv=?, proof_spirit_gal=?, proof_spirit_abv=?, proof_water_gal=?, proof_place=?, stillage_volume_gal=?, stillage_discarded=?, stillage_holding_tank_equipment_id=?, status=?, assigned_user_id=?, assigned_user_name=?, notes=?, gin_recipe_id=?, gin_recipe_name=?, charge_source_alcohol_variance_gal=? WHERE id=?`,
+      `UPDATE distillation_runs SET batch_number=?, run_type=?, source_mash_batch_id=?, source_fermenter_equipment_id=?, source_holding_tank_equipment_id=?, dest_holding_tank_equipment_id=?, still_name=?, run_date=?, charge_volume_gal=?, charge_abv=?, proof_spirit_gal=?, proof_spirit_abv=?, proof_water_gal=?, proof_place=?, stillage_volume_gal=?, stillage_discarded=?, stillage_holding_tank_equipment_id=?, status=?, assigned_user_id=?, assigned_user_name=?, notes=?, gin_recipe_id=?, gin_recipe_name=?, charge_source_alcohol_variance_gal=?, charge_committed_at=?, charge_liquid_label=? WHERE id=?`,
       [
         run.batch_number,
         runType,
@@ -5575,12 +5723,14 @@ export function saveDistillationRun(
         ginRecipe.gin_recipe_id,
         ginRecipe.gin_recipe_name,
         chargeSourceAlcoholVariance,
+        chargeCommittedAt,
+        chargeLiquidLabel,
         id,
       ],
     );
   } else {
     runId = insertRow(
-      `INSERT INTO distillation_runs (batch_number, run_type, source_mash_batch_id, source_fermenter_equipment_id, source_holding_tank_equipment_id, dest_holding_tank_equipment_id, still_name, run_date, charge_volume_gal, charge_abv, proof_spirit_gal, proof_spirit_abv, proof_water_gal, proof_place, stillage_volume_gal, stillage_discarded, stillage_holding_tank_equipment_id, status, assigned_user_id, assigned_user_name, notes, gin_recipe_id, gin_recipe_name, charge_source_alcohol_variance_gal) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO distillation_runs (batch_number, run_type, source_mash_batch_id, source_fermenter_equipment_id, source_holding_tank_equipment_id, dest_holding_tank_equipment_id, still_name, run_date, charge_volume_gal, charge_abv, proof_spirit_gal, proof_spirit_abv, proof_water_gal, proof_place, stillage_volume_gal, stillage_discarded, stillage_holding_tank_equipment_id, status, assigned_user_id, assigned_user_name, notes, gin_recipe_id, gin_recipe_name, charge_source_alcohol_variance_gal, charge_committed_at, charge_liquid_label) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         run.batch_number,
         runType,
@@ -5606,6 +5756,8 @@ export function saveDistillationRun(
         ginRecipe.gin_recipe_id,
         ginRecipe.gin_recipe_name,
         chargeSourceAlcoholVariance,
+        chargeCommittedAt,
+        chargeLiquidLabel,
       ],
     );
   }
@@ -5649,7 +5801,7 @@ export function saveDistillationRun(
   } else {
     releaseRunBotanicalInventory(runId);
   }
-  persistDistillationTankSources(runId, runType, tankSources);
+  persistDistillationTankSources(runId, runType, tankSourcesToPersist, commitMeta);
   recordDistillationCollectionLoss(runId);
   syncHoldingTankStatuses();
   syncFermenterAndStillStatuses();
@@ -5814,11 +5966,15 @@ export function deleteGinRecipe(id: number): void {
   runQuery('DELETE FROM gin_recipes WHERE id = ?', [id]);
 }
 
-export function deleteDistillationRun(id: number): void {
-  const __remote = forwardProductionMutation('deleteDistillationRun', [id]);
+export function deleteDistillationRun(id: number, chargeReturn?: DistillationChargeReturnInput): void {
+  const __remote = forwardProductionMutation('deleteDistillationRun', [id, chargeReturn]);
   if (__remote.forwarded) return __remote.value as never;
 
   const run = queryOne<DistillationRun>('SELECT * FROM distillation_runs WHERE id = ?', [id]);
+  if (run && distillationTankChargeCommitted(run)) {
+    if (!chargeReturn) throw new Error(DISTILLATION_CHARGE_RETURN_REQUIRED);
+    applyDistillationChargeReturn(run, getDistillationRunTankSources(run.id), chargeReturn);
+  }
   if (run && distillationRunActivelyChargesFermenter(run.status)) {
     revertFermenterChargeFromRun(run);
   }
@@ -8388,6 +8544,31 @@ export function getFloorEquipmentWithContext(planId = 1): FloorEquipmentView[] {
           active_mash_status: 'mashing',
         };
       }
+    }
+    if (eq.equipment_type === 'pot_still' || eq.equipment_type === 'column_still') {
+      const running = queryOne<{
+        batch_number: string;
+        charge_volume_gal: number;
+        charge_abv: number | null;
+        charge_liquid_label: string | null;
+        run_type: string;
+      }>(
+        `SELECT batch_number, charge_volume_gal, charge_abv, charge_liquid_label, run_type
+         FROM distillation_runs
+         WHERE still_name = ? AND status = 'running'
+         ORDER BY run_date DESC LIMIT 1`,
+        [eq.name],
+      );
+      if (!running || !(running.charge_volume_gal > 0.05)) return eq;
+      const label = running.charge_liquid_label?.trim()
+        || (running.charge_abv != null ? `${running.charge_abv.toFixed(1)}% ABV` : '');
+      return {
+        ...eq,
+        active_volume_gal: running.charge_volume_gal,
+        active_abv: running.charge_abv ?? undefined,
+        active_batch_number: running.batch_number,
+        active_liquid_name: label || `Run ${running.batch_number}`,
+      };
     }
     if (eq.equipment_type !== 'fermenter') return eq;
     const info = queryOne<{

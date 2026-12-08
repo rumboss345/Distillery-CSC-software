@@ -45,9 +45,10 @@ const BLEND_LEDGER = "('executed', 'bottled', 'blended')";
 /** Planned runs have not touched any tank yet. */
 const RUN_LEDGER = "('running', 'complete')";
 
-/** Runs store only a date; the first cut's time places the charge within that day. */
+/** Charge commits to the still when the run starts; otherwise use the first cut that day. */
 const CHARGE_OCCURRED_AT_SQL = `
   COALESCE(
+    r.charge_committed_at,
     (SELECT MIN(c.start_time) FROM distillation_cuts c
      WHERE c.distillation_run_id = r.id
        AND c.start_time IS NOT NULL

@@ -145,6 +145,8 @@ CREATE TABLE IF NOT EXISTS distillation_runs (
   alcohol_loss_gal REAL,
   alcohol_charge_basis TEXT,
   charge_source_alcohol_variance_gal REAL,
+  charge_committed_at TEXT,
+  charge_liquid_label TEXT NOT NULL DEFAULT '',
   proof_spirit_gal REAL,
   proof_spirit_abv REAL,
   proof_water_gal REAL NOT NULL DEFAULT 0,
@@ -194,6 +196,8 @@ CREATE TABLE IF NOT EXISTS distillation_run_tank_sources (
   holding_tank_equipment_id INTEGER NOT NULL REFERENCES floor_equipment(id),
   volume_gal REAL NOT NULL,
   abv REAL NOT NULL DEFAULT 0,
+  liquid_label TEXT NOT NULL DEFAULT '',
+  drawn_at TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0
 );
 
