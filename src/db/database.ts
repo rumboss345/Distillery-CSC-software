@@ -1959,6 +1959,10 @@ function migrateDistillationAlcoholLossColumns(): void {
   addColumnIfMissing('distillation_runs', 'alcohol_loss_gal', 'REAL');
   addColumnIfMissing('distillation_runs', 'alcohol_charge_basis', 'TEXT');
   addColumnIfMissing('distillation_runs', 'charge_source_alcohol_variance_gal', 'REAL');
+  addColumnIfMissing('distillation_runs', 'charge_committed_at', 'TEXT');
+  addColumnIfMissing('distillation_runs', 'charge_liquid_label', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing('distillation_run_tank_sources', 'liquid_label', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing('distillation_run_tank_sources', 'drawn_at', 'TEXT');
 }
 
 /** Bottled-product ABV check and the operator on the run. Existing runs stay blank. */

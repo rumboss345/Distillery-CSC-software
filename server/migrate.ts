@@ -691,6 +691,25 @@ export async function migrateDatabase(): Promise<void> {
       );
       await client.query(`INSERT INTO schema_migrations (version) VALUES ('040')`);
     }
+    const distillTankCommitMigration = await client.query(
+      'SELECT version FROM schema_migrations WHERE version = $1',
+      ['041'],
+    );
+    if (distillTankCommitMigration.rowCount === 0) {
+      await client.query(
+        'ALTER TABLE distillation_runs ADD COLUMN IF NOT EXISTS charge_committed_at TEXT',
+      );
+      await client.query(
+        `ALTER TABLE distillation_runs ADD COLUMN IF NOT EXISTS charge_liquid_label TEXT NOT NULL DEFAULT ''`,
+      );
+      await client.query(
+        `ALTER TABLE distillation_run_tank_sources ADD COLUMN IF NOT EXISTS liquid_label TEXT NOT NULL DEFAULT ''`,
+      );
+      await client.query(
+        'ALTER TABLE distillation_run_tank_sources ADD COLUMN IF NOT EXISTS drawn_at TEXT',
+      );
+      await client.query(`INSERT INTO schema_migrations (version) VALUES ('041')`);
+    }
     await client.query(`
       INSERT INTO inventory_categories (name)
       SELECT 'botanicals'

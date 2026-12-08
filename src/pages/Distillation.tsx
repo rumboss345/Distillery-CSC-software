@@ -48,6 +48,8 @@ import {
   saveGinRecipe,
   getFermentationReadyMaxBrix,
   useRefreshKey,
+  DISTILLATION_CHARGE_RETURN_REQUIRED,
+  type DistillationChargeReturnInput,
 } from '../db/queries';
 import { AbvVolumeTemperatureFields } from '../components/AbvVolumeTemperatureFields';
 import {
@@ -100,6 +102,10 @@ import {
   stillAlreadyOccupiedMessage,
   stillRunOccupiesEquipment,
 } from '../lib/still-charge';
+import {
+  distillationRunNeedsChargeReturn,
+  distillationTankChargeCommitted,
+} from '../lib/distillation-tank-charge-commit';
 import {
   planSpiritChargeForFinishedVolume,
   planSpiritChargeProof,
@@ -195,6 +201,11 @@ export function Distillation() {
   const [selectedRunId, setSelectedRunId] = useState<number | null>(null);
   const [appliedCutsRunId, setAppliedCutsRunId] = useState(0);
   const [adminDeleteRunId, setAdminDeleteRunId] = useState<number | null>(null);
+  const [chargeReturnModal, setChargeReturnModal] = useState<{
+    action: 'save' | 'delete';
+    run: DistillationRun;
+  } | null>(null);
+  const [chargeReturnTankId, setChargeReturnTankId] = useState<number | ''>('');
   const [cutForm, setCutForm] = useState({
     cut_type: 'heads' as CutType,
     holding_tank_equipment_id: null as number | null,
@@ -755,9 +766,36 @@ export function Distillation() {
     ? spiritProofPlan.spiritGal
     : runForm.charge_volume_gal;
 
-  const handleSaveRun = () => {
+  const chargeReturnPayload = (): DistillationChargeReturnInput | undefined => {
+    if (typeof chargeReturnTankId !== 'number' || !(chargeReturnTankId > 0)) return undefined;
+    const assigneeId = runForm.assigned_user_id ?? chargeReturnModal?.run.assigned_user_id;
+    const assigneeName = runForm.assigned_user_name?.trim()
+      || chargeReturnModal?.run.assigned_user_name?.trim()
+      || user?.name?.trim()
+      || '';
+    if (!assigneeId) return undefined;
+    return {
+      destTankId: chargeReturnTankId,
+      assigned_user_id: assigneeId,
+      assigned_user_name: assigneeName,
+    };
+  };
+
+  const openChargeReturnModal = (run: DistillationRun, action: 'save' | 'delete') => {
+    const savedSources = listDistillationTankSources().filter((row) => row.runId === run.id);
+    const defaultTank = run.source_holding_tank_equipment_id ?? savedSources[0]?.tankId ?? '';
+    setChargeReturnTankId(defaultTank);
+    setChargeReturnModal({ action, run });
+  };
+
+  const handleSaveRun = (chargeReturn?: DistillationChargeReturnInput) => {
     if (!runForm.assigned_user_id) {
       alert('Select the employee assigned to this distillation run.');
+      return;
+    }
+    const previousSaved = editRunId ? runs.find((r) => r.id === editRunId) : undefined;
+    if (!chargeReturn && previousSaved && distillationRunNeedsChargeReturn(previousSaved, runForm.status)) {
+      openChargeReturnModal(previousSaved, 'save');
       return;
     }
     if (runForm.status === 'complete') {
@@ -818,8 +856,9 @@ export function Distillation() {
         }
       }
       try {
-        saveDistillationRun(runForm, editRunId);
+        saveDistillationRun(runForm, editRunId, undefined, undefined, chargeReturn);
         closeRunForm();
+        setChargeReturnModal(null);
         refresh();
       } catch (error) {
         alert(error instanceof Error ? error.message : 'Could not save distillation run.');
@@ -917,8 +956,10 @@ export function Distillation() {
           editRunId,
           savedRun.run_type === 'gin' ? botanicals : undefined,
           tankSources,
+          chargeReturn,
         );
         closeRunForm();
+        setChargeReturnModal(null);
         refresh();
       } catch (error) {
         alert(error instanceof Error ? error.message : 'Could not save distillation run.');
@@ -1089,10 +1130,15 @@ export function Distillation() {
   const fermenterLabel = (equipmentId: number | null) =>
     equipmentId ? equipment.find((e) => e.id === equipmentId)?.name ?? '—' : '—';
 
-  const performDeleteRun = (id: number) => {
-    deleteDistillationRun(id);
-    if (selectedRunId === id) setSelectedRunId(null);
-    refresh();
+  const performDeleteRun = (id: number, chargeReturn?: DistillationChargeReturnInput) => {
+    try {
+      deleteDistillationRun(id, chargeReturn);
+      if (selectedRunId === id) setSelectedRunId(null);
+      setChargeReturnModal(null);
+      refresh();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Could not delete distillation run.');
+    }
   };
 
   const handleDeleteRun = (run: DistillationRun) => {
@@ -1100,9 +1146,37 @@ export function Distillation() {
       setAdminDeleteRunId(run.id);
       return;
     }
+    if (distillationTankChargeCommitted(run)) {
+      openChargeReturnModal(run, 'delete');
+      return;
+    }
     if (confirm(`Delete distillation run ${run.batch_number} and all its cuts?`)) {
       performDeleteRun(run.id);
     }
+  };
+
+  const chargeReturnTankOptions = useMemo(
+    () => getFloorEquipment().filter(
+      (item) => item.equipment_type === 'holding_tank' || item.equipment_type === 'collection_vessel',
+    ),
+    [equipment, key],
+  );
+
+  const confirmChargeReturn = () => {
+    const payload = chargeReturnPayload();
+    if (!payload) {
+      alert(DISTILLATION_CHARGE_RETURN_REQUIRED);
+      return;
+    }
+    if (!chargeReturnModal) return;
+    if (chargeReturnModal.action === 'delete') {
+      if (!confirm(`Delete distillation run ${chargeReturnModal.run.batch_number} and return the still charge to the chosen tank?`)) {
+        return;
+      }
+      performDeleteRun(chargeReturnModal.run.id, payload);
+      return;
+    }
+    handleSaveRun(payload);
   };
 
   const adminDeleteRun = adminDeleteRunId != null
@@ -1465,6 +1539,42 @@ export function Distillation() {
             performDeleteRun(id);
           }}
         />
+      )}
+
+      {chargeReturnModal && (
+        <Modal
+          title="Return still charge"
+          onClose={() => setChargeReturnModal(null)}
+        >
+          <p>
+            Run {chargeReturnModal.run.batch_number} committed spirit from its source tank(s) to the still.
+            {' '}Choose where that product should go
+            {chargeReturnModal.action === 'delete' ? ' before the run is deleted' : ' before the run is set back to planned'}.
+          </p>
+          {chargeReturnModal.run.charge_liquid_label?.trim() && (
+            <p className="field-hint">Committed: {chargeReturnModal.run.charge_liquid_label}</p>
+          )}
+          <div className="form-group">
+            <label>Return to tank</label>
+            <select
+              value={chargeReturnTankId}
+              onChange={(e) => setChargeReturnTankId(e.target.value ? Number(e.target.value) : '')}
+            >
+              <option value="">Select a tank…</option>
+              {chargeReturnTankOptions.map((tank) => (
+                <option key={tank.id} value={tank.id}>{tank.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setChargeReturnModal(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={confirmChargeReturn}>
+              {chargeReturnModal.action === 'delete' ? 'Return charge and delete' : 'Return charge and save'}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {showRunForm && (
@@ -2053,7 +2163,7 @@ export function Distillation() {
           </p>
           <div className="form-actions">
             <button className="btn btn-secondary" onClick={closeRunForm}>Cancel</button>
-            <button className="btn btn-primary" onClick={handleSaveRun}>Save Run</button>
+            <button type="button" className="btn btn-primary" onClick={() => handleSaveRun()}>Save Run</button>
           </div>
         </Modal>
       )}
