@@ -6263,6 +6263,20 @@ function reverseBarrelSoleraReturns(returns: readonly BarrelSoleraReturn[]): voi
   }
 }
 
+function recordManualBarrelFill(
+  barrelId: number,
+  volumeGal: number,
+  abv: number,
+  fillDate: string,
+): void {
+  if (!(volumeGal > 0)) return;
+  insertRow(
+    `INSERT INTO barrel_fills (barrel_id, source_holding_tank_equipment_id, volume_gal, abv, fill_date, notes, created_at)
+     VALUES (?, NULL, ?, ?, ?, ?, datetime('now'))`,
+    [barrelId, volumeGal, abv, fillDate, 'Manual fill (no source tank)'],
+  );
+}
+
 export function saveBarrel(barrel: Omit<Barrel, 'id' | 'created_at'>, id?: number): number | void {
   const __remote = forwardProductionMutation('saveBarrel', [barrel, id]);
   if (__remote.forwarded) return __remote.value as never;
@@ -6271,54 +6285,74 @@ export function saveBarrel(barrel: Omit<Barrel, 'id' | 'created_at'>, id?: numbe
   const warehouse_location = normalizeWarehouseLocationName(barrel.warehouse_location);
   if (warehouse_location) saveWarehouseLocation(warehouse_location);
   const previous = id
-    ? queryOne<{ status: string }>('SELECT status FROM barrels WHERE id = ?', [id])
+    ? queryOne<{
+      status: string;
+      initial_abv: number;
+      source_holding_tank_equipment_id: number | null;
+      source_run_id: number | null;
+    }>(
+      'SELECT status, initial_abv, source_holding_tank_equipment_id, source_run_id FROM barrels WHERE id = ?',
+      [id],
+    )
     : undefined;
+  let barrelToSave = barrel;
+  if (id && (previous?.source_holding_tank_equipment_id || previous?.source_run_id)) {
+    barrelToSave = { ...barrel, initial_abv: previous.initial_abv };
+  }
   let savedId = id ?? 0;
   if (id) {
     runQuery(
       `UPDATE barrels SET barrel_number=?, wood_type=?, capacity_gal=?, fill_date=?, spirit_type=?, source_run_id=?, source_holding_tank_equipment_id=?, initial_abv=?, current_volume_gal=?, warehouse_location=?, status=?, notes=? WHERE id=?`,
       [
-        barrel.barrel_number,
-        barrel.wood_type,
-        barrel.capacity_gal,
-        barrel.fill_date,
-        barrel.spirit_type,
-        barrel.source_run_id,
-        barrel.source_holding_tank_equipment_id,
-        barrel.initial_abv,
-        barrel.current_volume_gal,
+        barrelToSave.barrel_number,
+        barrelToSave.wood_type,
+        barrelToSave.capacity_gal,
+        barrelToSave.fill_date,
+        barrelToSave.spirit_type,
+        barrelToSave.source_run_id,
+        barrelToSave.source_holding_tank_equipment_id,
+        barrelToSave.initial_abv,
+        barrelToSave.current_volume_gal,
         warehouse_location,
-        barrel.status,
-        barrel.notes,
+        barrelToSave.status,
+        barrelToSave.notes,
         id,
       ],
     );
     savedId = id;
   } else {
-    deductOneBarrelFromInventory(barrel.barrel_number);
+    deductOneBarrelFromInventory(barrelToSave.barrel_number);
     savedId = insertRow(
       `INSERT INTO barrels (barrel_number, wood_type, capacity_gal, fill_date, spirit_type, source_run_id, source_holding_tank_equipment_id, initial_abv, current_volume_gal, warehouse_location, status, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        barrel.barrel_number,
-        barrel.wood_type,
-        barrel.capacity_gal,
-        barrel.fill_date,
-        barrel.spirit_type,
-        barrel.source_run_id,
-        barrel.source_holding_tank_equipment_id,
-        barrel.initial_abv,
-        barrel.current_volume_gal,
+        barrelToSave.barrel_number,
+        barrelToSave.wood_type,
+        barrelToSave.capacity_gal,
+        barrelToSave.fill_date,
+        barrelToSave.spirit_type,
+        barrelToSave.source_run_id,
+        barrelToSave.source_holding_tank_equipment_id,
+        barrelToSave.initial_abv,
+        barrelToSave.current_volume_gal,
         warehouse_location,
-        barrel.status,
-        barrel.notes,
+        barrelToSave.status,
+        barrelToSave.notes,
       ],
     );
+    if (!barrelToSave.source_holding_tank_equipment_id && barrelToSave.current_volume_gal > 0) {
+      recordManualBarrelFill(
+        savedId,
+        barrelToSave.current_volume_gal,
+        barrelToSave.initial_abv,
+        barrelToSave.fill_date,
+      );
+    }
   }
   recordStatusDateLog({
     recordKind: 'barrel',
     recordId: savedId,
     previousStatus: previous?.status,
-    status: barrel.status,
+    status: barrelToSave.status,
   });
   return id ? undefined : savedId;
 }
