@@ -1616,6 +1616,20 @@ tr.volume-change-kind:hover td {
   max-width: 920px;
 }
 
+.modal.modal--danger {
+  border-color: var(--danger, #dc2626);
+  box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.35), var(--shadow);
+}
+
+.modal.modal--danger .modal-header {
+  background: rgba(220, 38, 38, 0.14);
+  border-bottom-color: rgba(220, 38, 38, 0.35);
+}
+
+.modal.modal--danger .modal-header h3 {
+  color: var(--danger, #dc2626);
+}
+
 .cuts-modal-toolbar {
   display: flex;
   flex-wrap: wrap;

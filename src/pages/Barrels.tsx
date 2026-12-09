@@ -49,6 +49,8 @@ import '../components/barrels/warehouse-view.css';
 
 const STATUSES: BarrelStatus[] = ['aging', 'empty', 'dumped'];
 const NEW_LOCATION = '__new__';
+const SOURCE_TANK_UNSET = '';
+const SOURCE_TANK_MANUAL = 'manual';
 
 const emptyBarrel = (): Omit<Barrel, 'id' | 'created_at'> => ({
   barrel_number: '',
@@ -96,6 +98,8 @@ export function Barrels() {
   const [draggingBarrelId, setDraggingBarrelId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [sourceTankType, setSourceTankType] = useState('');
+  const [sourceTankSelect, setSourceTankSelect] = useState(SOURCE_TANK_UNSET);
+  const [showManualFillWarning, setShowManualFillWarning] = useState(false);
 
   const spiritVessels = getSpiritTransferVesselsWithContents();
   const tanksWithSpirit = spiritVessels.filter(
@@ -140,6 +144,8 @@ export function Barrels() {
     setNewLocationName('');
     const num = String(barrels.length + 1).padStart(3, '0');
     setSourceTankType('');
+    setSourceTankSelect(SOURCE_TANK_UNSET);
+    setShowManualFillWarning(false);
     setForm({
       ...emptyBarrel(),
       barrel_number: `B-${num}`,
@@ -179,6 +185,12 @@ export function Barrels() {
     setShowForm(true);
   };
 
+  const confirmManualBarrelFill = () => {
+    setSourceTankSelect(SOURCE_TANK_MANUAL);
+    applySourceTankSelection(null);
+    setShowManualFillWarning(false);
+  };
+
   const applySourceTankSelection = (tankId: number | null) => {
     const tank = tankId ? spiritVessels.find((t) => t.id === tankId) : undefined;
     if (tank) setSourceTankType(tank.equipment_type);
@@ -205,6 +217,11 @@ export function Barrels() {
       if (!editId) {
         const tankId = next.source_holding_tank_equipment_id;
         const volumeGal = next.current_volume_gal;
+        const manualFill = sourceTankSelect === SOURCE_TANK_MANUAL;
+        if (!tankId && !manualFill) {
+          alert('Select a source tank to fill from, or choose None (manual) and confirm the warning.');
+          return;
+        }
         if (tankId && volumeGal > 0) {
           const id = createBarrelFromHoldingTank(
             {
@@ -226,12 +243,15 @@ export function Barrels() {
         } else if (tankId && volumeGal <= 0) {
           alert('Enter initial fill volume when filling from a holding tank.');
           return;
-        } else if (next.current_volume_gal > 0 && !(next.initial_abv > 0)) {
+        } else if (manualFill && next.current_volume_gal > 0 && !(next.initial_abv > 0)) {
           alert('Enter initial ABV when filling without a source tank.');
           return;
-        } else {
+        } else if (manualFill) {
           const id = saveBarrel(next, undefined);
           if (typeof id === 'number') setSelectedId(id);
+        } else if (!tankId && volumeGal <= 0) {
+          alert('Select a source tank and enter fill volume, or confirm a manual fill.');
+          return;
         }
       } else {
         saveBarrel(next, editId);
@@ -653,6 +673,7 @@ export function Barrels() {
                       if (form.source_holding_tank_equipment_id) {
                         const current = spiritVessels.find((t) => t.id === form.source_holding_tank_equipment_id);
                         if (!current || current.equipment_type !== nextType) {
+                          setSourceTankSelect(SOURCE_TANK_UNSET);
                           applySourceTankSelection(null);
                         }
                       }
@@ -667,18 +688,30 @@ export function Barrels() {
                 <div className="form-group full-width">
                   <label>Source tank</label>
                   <select
-                    value={form.source_holding_tank_equipment_id ?? ''}
+                    value={
+                      sourceTankSelect === SOURCE_TANK_MANUAL
+                        ? SOURCE_TANK_MANUAL
+                        : form.source_holding_tank_equipment_id
+                          ? String(form.source_holding_tank_equipment_id)
+                          : SOURCE_TANK_UNSET
+                    }
                     onChange={(e) => {
-                      const source_holding_tank_equipment_id = e.target.value
-                        ? parseInt(e.target.value, 10)
-                        : null;
-                      applySourceTankSelection(source_holding_tank_equipment_id);
-                      if (!source_holding_tank_equipment_id) {
-                        setSourceTankType('');
+                      const choice = e.target.value;
+                      if (choice === SOURCE_TANK_UNSET) {
+                        setSourceTankSelect(SOURCE_TANK_UNSET);
+                        applySourceTankSelection(null);
+                        return;
                       }
+                      if (choice === SOURCE_TANK_MANUAL) {
+                        setShowManualFillWarning(true);
+                        return;
+                      }
+                      const source_holding_tank_equipment_id = parseInt(choice, 10);
+                      setSourceTankSelect(choice);
+                      applySourceTankSelection(source_holding_tank_equipment_id);
                     }}
                   >
-                    <option value="">— None (manual volume / ABV) —</option>
+                    <option value={SOURCE_TANK_UNSET}>Select source tank…</option>
                     {sourceTankType
                       ? tanksOfEquipmentType(tanksWithSpirit, sourceTankType).map((t) => (
                         <option key={t.id} value={t.id}>
@@ -686,10 +719,16 @@ export function Barrels() {
                         </option>
                       ))
                       : null}
+                    <option value={SOURCE_TANK_MANUAL}>— None (manual volume / ABV) —</option>
                   </select>
-                  {!sourceTankType && (
+                  {!sourceTankType && sourceTankSelect !== SOURCE_TANK_MANUAL && (
                     <span className="field-hint">
-                      Choose a tank type to list vessels with spirit, or leave tank as None for a manual fill.
+                      Choose a tank type, then pick the vessel with spirit to fill from.
+                    </span>
+                  )}
+                  {sourceTankSelect === SOURCE_TANK_MANUAL && (
+                    <span className="field-hint" style={{ color: 'var(--danger, #dc2626)' }}>
+                      Manual fill — no spirit will be deducted from a tank.
                     </span>
                   )}
                   {form.source_holding_tank_equipment_id ? (
@@ -733,7 +772,7 @@ export function Barrels() {
               {form.source_holding_tank_equipment_id && selectedNewSourceTank ? (
                 <span className="field-hint">From source tank ({selectedNewSourceTank.abv.toFixed(1)}% ABV).</span>
               ) : null}
-              {!form.source_holding_tank_equipment_id && !editId ? (
+              {sourceTankSelect === SOURCE_TANK_MANUAL && !editId ? (
                 <span className="field-hint">Enter ABV when filling without a source tank.</span>
               ) : null}
             </div>
@@ -801,6 +840,25 @@ export function Barrels() {
           <div className="form-actions">
             <button className="btn btn-secondary" onClick={() => setShowForm(false)}>Cancel</button>
             <button className="btn btn-primary" onClick={handleSave}>Save Barrel</button>
+          </div>
+        </Modal>
+      )}
+
+      {showManualFillWarning && (
+        <Modal variant="danger" title="Warning" onClose={() => setShowManualFillWarning(false)}>
+          <p style={{ color: 'var(--danger, #dc2626)', fontWeight: 600 }}>
+            You have not selected a source tank.
+          </p>
+          <p>
+            Spirit will not be drawn from tank inventory. Are you sure you want to fill this barrel without a source tank?
+          </p>
+          <div className="modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setShowManualFillWarning(false)}>
+              Go back
+            </button>
+            <button type="button" className="btn btn-danger" onClick={confirmManualBarrelFill}>
+              Yes, fill without a source tank
+            </button>
           </div>
         </Modal>
       )}

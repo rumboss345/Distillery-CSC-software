@@ -5,12 +5,13 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  variant?: 'default' | 'danger';
 }
 
-export function Modal({ title, onClose, children, wide = false }: ModalProps) {
+export function Modal({ title, onClose, children, wide = false, variant = 'default' }: ModalProps) {
   return (
     <div className="modal-overlay">
-      <div className={`modal${wide ? ' modal--wide' : ''}`}>
+      <div className={`modal${wide ? ' modal--wide' : ''}${variant === 'danger' ? ' modal--danger' : ''}`}>
         <div className="modal-header">
           <h3>{title}</h3>
           <button className="btn btn-ghost" onClick={onClose} aria-label="Close">
