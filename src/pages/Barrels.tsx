@@ -3,12 +3,13 @@ import { useSearchParams } from 'react-router-dom';
 import {
   barrelBlendProductName,
   createBarrelFromHoldingTank,
+  getBarrelFills,
   holdingTankProductName,
   deleteBarrel,
   deleteWarehouseLocation,
   getBarrels,
   getDistillationRuns,
-  getHoldingTanksWithContents,
+  getSpiritTransferVesselsWithContents,
   getWarehouseLocations,
   saveBarrel,
   saveWarehouseLocation,
@@ -26,6 +27,12 @@ import { readCalendarPlanQuery, stripCalendarPlanQuery } from '../lib/calendar-p
 import { formatDateDisplay } from '../lib/date-input';
 import { localIsoDate } from '../lib/planned-event-date';
 import { formatGal } from '../components/equipment/equipment-visual-shared';
+import { barrelFillAlcoholSourceLabel, barrelRecordAlcoholSourceLabel } from '../lib/barrel-fill-source';
+import {
+  distillationChargeTypeChoices,
+  tanksOfEquipmentType,
+} from '../lib/distillation-source-tanks';
+import { equipmentTypeLabel } from '../lib/equipment';
 import { tankDropdownLabel } from '../lib/tank-menu-label';
 import {
   BARREL_DRAG_MIME,
@@ -88,9 +95,16 @@ export function Barrels() {
   const [search, setSearch] = useState('');
   const [draggingBarrelId, setDraggingBarrelId] = useState<number | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
+  const [sourceTankType, setSourceTankType] = useState('');
 
-  const holdingTanks = getHoldingTanksWithContents();
-  const tanksWithSpirit = holdingTanks.filter((t) => t.volume_gal > 0);
+  const spiritVessels = getSpiritTransferVesselsWithContents();
+  const tanksWithSpirit = spiritVessels.filter(
+    (t) => t.volume_gal > 0 && t.equipment_type !== 'stillage_tank',
+  );
+  const sourceTankTypeOptions = distillationChargeTypeChoices(
+    tanksWithSpirit.map((t) => t.equipment_type),
+  );
+  const tankNameById = new Map(spiritVessels.map((t) => [t.id, t.name]));
   const barrelQuery = search.trim().toLocaleLowerCase();
   const visibleBarrels = barrelQuery
     ? barrels.filter((barrel) => (
@@ -108,8 +122,11 @@ export function Barrels() {
   void key;
 
   const selectedNewSourceTank = form.source_holding_tank_equipment_id
-    ? holdingTanks.find((t) => t.id === form.source_holding_tank_equipment_id)
+    ? spiritVessels.find((t) => t.id === form.source_holding_tank_equipment_id)
     : undefined;
+  const abvLockedToSource = Boolean(
+    form.source_holding_tank_equipment_id || (editId && form.source_run_id),
+  );
   const newBarrelMaxFill = selectedNewSourceTank
     ? Math.min(selectedNewSourceTank.volume_gal, form.capacity_gal)
     : form.capacity_gal;
@@ -122,18 +139,12 @@ export function Barrels() {
     setAddingLocation(false);
     setNewLocationName('');
     const num = String(barrels.length + 1).padStart(3, '0');
-    const firstTank = tanksWithSpirit[0];
+    setSourceTankType('');
     setForm({
       ...emptyBarrel(),
       barrel_number: `B-${num}`,
       fill_date: planDate ?? emptyBarrel().fill_date,
       warehouse_location: warehouseLocation ?? '',
-      source_holding_tank_equipment_id: firstTank?.id ?? null,
-      spirit_type: firstTank ? (holdingTankProductName(firstTank.id, firstTank.volume_gal) ?? '') : '',
-      initial_abv: firstTank?.abv ?? 0,
-      current_volume_gal: firstTank
-        ? Math.min(firstTank.volume_gal, 53)
-        : 0,
     });
     setShowForm(true);
   };
@@ -160,8 +171,28 @@ export function Barrels() {
     setEditId(barrel.id);
     setAddingLocation(false);
     setNewLocationName('');
+    const tank = barrel.source_holding_tank_equipment_id
+      ? spiritVessels.find((t) => t.id === barrel.source_holding_tank_equipment_id)
+      : undefined;
+    setSourceTankType(tank?.equipment_type ?? '');
     setForm({ ...barrel, source_holding_tank_equipment_id: barrel.source_holding_tank_equipment_id ?? null });
     setShowForm(true);
+  };
+
+  const applySourceTankSelection = (tankId: number | null) => {
+    const tank = tankId ? spiritVessels.find((t) => t.id === tankId) : undefined;
+    if (tank) setSourceTankType(tank.equipment_type);
+    const product = tank ? holdingTankProductName(tank.id, tank.volume_gal) : null;
+    setForm((prev) => ({
+      ...prev,
+      source_holding_tank_equipment_id: tankId,
+      source_run_id: null,
+      spirit_type: editId ? prev.spirit_type : (product ?? (tankId ? prev.spirit_type : '')),
+      initial_abv: tank ? tank.abv : (editId ? prev.initial_abv : 0),
+      current_volume_gal: tank && !editId
+        ? Math.min(tank.volume_gal, prev.capacity_gal)
+        : prev.current_volume_gal,
+    }));
   };
 
   const handleSave = () => {
@@ -194,6 +225,9 @@ export function Barrels() {
           setSelectedId(id);
         } else if (tankId && volumeGal <= 0) {
           alert('Enter initial fill volume when filling from a holding tank.');
+          return;
+        } else if (next.current_volume_gal > 0 && !(next.initial_abv > 0)) {
+          alert('Enter initial ABV when filling without a source tank.');
           return;
         } else {
           const id = saveBarrel(next, undefined);
@@ -297,8 +331,18 @@ export function Barrels() {
   const selectedAge = selected ? formatBarrelAgeForBarrel(selected) : null;
   const selectedRun = selected ? runs.find((run) => run.id === selected.source_run_id) : undefined;
   const selectedTank = selected?.source_holding_tank_equipment_id
-    ? holdingTanks.find((tank) => tank.id === selected.source_holding_tank_equipment_id)
+    ? spiritVessels.find((tank) => tank.id === selected.source_holding_tank_equipment_id)
     : undefined;
+  const selectedFills = selected ? getBarrelFills(selected.id) : [];
+  const selectedAlcoholSource = selected
+    ? barrelRecordAlcoholSourceLabel(
+      selected,
+      selectedTank?.name,
+      selectedRun?.batch_number,
+      selectedFills,
+      tankNameById,
+    )
+    : null;
 
   return (
     <div>
@@ -497,10 +541,33 @@ export function Barrels() {
                       <dd>{formatDateDisplay(selected.fill_date)}</dd>
                       <dt>Age</dt>
                       <dd>{selectedAge ?? '—'}</dd>
-                      {(selectedTank || selectedRun) && (
+                      <dt>Alcohol source</dt>
+                      <dd>
+                        {selectedAlcoholSource
+                          ?? (selectedFills.length > 0
+                            ? 'See fill history below'
+                            : 'Manual (no tank recorded)')}
+                      </dd>
+                      {selectedFills.length > 0 && (
                         <>
-                          <dt>Source</dt>
-                          <dd>{selectedTank?.name ?? selectedRun?.batch_number}</dd>
+                          <dt>Fill history</dt>
+                          <dd>
+                            <ul className="barrel-fill-source-list" style={{ margin: 0, paddingLeft: '1.1rem' }}>
+                              {selectedFills.map((fill) => (
+                                <li key={fill.id}>
+                                  {formatDateDisplay(fill.fill_date)}
+                                  {' · '}
+                                  {barrelFillAlcoholSourceLabel(fill, tankNameById)}
+                                </li>
+                              ))}
+                            </ul>
+                          </dd>
+                        </>
+                      )}
+                      {selectedRun && !selectedTank && selectedFills.length === 0 && (
+                        <>
+                          <dt>Legacy source</dt>
+                          <dd>Distillation {selectedRun.batch_number}</dd>
                         </>
                       )}
                       {selected.notes ? (
@@ -574,46 +641,80 @@ export function Barrels() {
                 onChange={(fill_date) => setForm({ ...form, fill_date })}
               />
             </div>
-            <div className="form-group full-width">
-              <label>Source holding tank</label>
-              <select
-                value={form.source_holding_tank_equipment_id ?? ''}
-                onChange={(e) => {
-                  const source_holding_tank_equipment_id = e.target.value
-                    ? parseInt(e.target.value, 10)
-                    : null;
-                  const tank = source_holding_tank_equipment_id
-                    ? holdingTanks.find((t) => t.id === source_holding_tank_equipment_id)
-                    : undefined;
-                  const product = tank ? holdingTankProductName(tank.id, tank.volume_gal) : null;
-                  setForm((prev) => ({
-                    ...prev,
-                    source_holding_tank_equipment_id,
-                    source_run_id: null,
-                    spirit_type: editId ? prev.spirit_type : (product ?? ''),
-                    initial_abv: tank?.abv ?? prev.initial_abv,
-                    current_volume_gal: tank && !editId
-                      ? Math.min(tank.volume_gal, prev.capacity_gal)
-                      : prev.current_volume_gal,
-                  }));
-                }}
-              >
-                <option value="">— None (manual volume / ABV) —</option>
-                {tanksWithSpirit.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {tankDropdownLabel(t.name, t.id)}
-                  </option>
-                ))}
-              </select>
-              {editId && form.source_run_id ? (
-                <span className="field-hint">Legacy source run #{form.source_run_id} (distillation).</span>
-              ) : null}
-              {!editId && form.source_holding_tank_equipment_id ? (
-                <span className="field-hint">
-                  Initial fill is transferred from this tank and deducted from the tank ledger on save.
-                </span>
-              ) : null}
-            </div>
+            {!editId && (
+              <>
+                <div className="form-group">
+                  <label>Source tank type</label>
+                  <select
+                    value={sourceTankType}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setSourceTankType(nextType);
+                      if (form.source_holding_tank_equipment_id) {
+                        const current = spiritVessels.find((t) => t.id === form.source_holding_tank_equipment_id);
+                        if (!current || current.equipment_type !== nextType) {
+                          applySourceTankSelection(null);
+                        }
+                      }
+                    }}
+                  >
+                    <option value="">Select type…</option>
+                    {sourceTankTypeOptions.map((type) => (
+                      <option key={type} value={type}>{equipmentTypeLabel(type)}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="form-group full-width">
+                  <label>Source tank</label>
+                  <select
+                    value={form.source_holding_tank_equipment_id ?? ''}
+                    onChange={(e) => {
+                      const source_holding_tank_equipment_id = e.target.value
+                        ? parseInt(e.target.value, 10)
+                        : null;
+                      applySourceTankSelection(source_holding_tank_equipment_id);
+                      if (!source_holding_tank_equipment_id) {
+                        setSourceTankType('');
+                      }
+                    }}
+                  >
+                    <option value="">— None (manual volume / ABV) —</option>
+                    {sourceTankType
+                      ? tanksOfEquipmentType(tanksWithSpirit, sourceTankType).map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {tankDropdownLabel(t.name, t.id)}
+                        </option>
+                      ))
+                      : null}
+                  </select>
+                  {!sourceTankType && (
+                    <span className="field-hint">
+                      Choose a tank type to list vessels with spirit, or leave tank as None for a manual fill.
+                    </span>
+                  )}
+                  {form.source_holding_tank_equipment_id ? (
+                    <span className="field-hint">
+                      Initial fill is transferred from this tank and deducted from the tank ledger on save.
+                    </span>
+                  ) : null}
+                </div>
+              </>
+            )}
+            {editId && (
+              <div className="form-group full-width">
+                <label>Source tank</label>
+                <input
+                  readOnly
+                  value={
+                    selectedNewSourceTank?.name
+                    ?? (form.source_run_id ? `Distillation run #${form.source_run_id}` : 'Manual / not from a tank')
+                  }
+                />
+                {form.source_run_id ? (
+                  <span className="field-hint">Legacy source run #{form.source_run_id} (distillation).</span>
+                ) : null}
+              </div>
+            )}
             <div className="form-group">
               <label>Initial ABV (%)</label>
               <input
@@ -622,14 +723,18 @@ export function Barrels() {
                 min={0}
                 max={MAX_ENTERED_ABV}
                 value={form.initial_abv || ''}
-                disabled={Boolean(form.source_holding_tank_equipment_id && !editId)}
+                disabled={abvLockedToSource}
                 onChange={(e) => {
+                  if (abvLockedToSource) return;
                   const limited = limitAbvInput(e.target.value);
                   setForm({ ...form, initial_abv: limited.trim() === '' ? 0 : parseFloat(limited) || 0 });
                 }}
               />
-              {form.source_holding_tank_equipment_id && !editId && selectedNewSourceTank ? (
-                <span className="field-hint">From tank at fill ({selectedNewSourceTank.abv.toFixed(1)}%).</span>
+              {form.source_holding_tank_equipment_id && selectedNewSourceTank ? (
+                <span className="field-hint">From source tank ({selectedNewSourceTank.abv.toFixed(1)}% ABV).</span>
+              ) : null}
+              {!form.source_holding_tank_equipment_id && !editId ? (
+                <span className="field-hint">Enter ABV when filling without a source tank.</span>
               ) : null}
             </div>
             <div className="form-group">
