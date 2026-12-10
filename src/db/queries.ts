@@ -4776,9 +4776,7 @@ export function completeFermentationsSelectedForDistillation(): void {
   const mashIds = new Set<number>();
   for (const row of selected) {
     if (!runConsumesSource(row.status)) continue;
-    let fermenterId = row.floor_equipment_id;
-    const resolved = findFermenterAssignmentForMashCharge(row.mash_batch_id, fermenterId);
-    if (resolved) fermenterId = resolved.floor_equipment_id;
+    const fermenterId = row.floor_equipment_id;
     const assignment = queryOne<{ id: number; status: string | null }>(
       `SELECT id, status FROM mash_fermenter_assignments
        WHERE mash_batch_id = ? AND floor_equipment_id = ?`,
@@ -5762,7 +5760,6 @@ export function saveDistillationRun(
     );
   }
 
-  applyFermenterChargeChanges(runForFermenterCharge, runType, runId, previousRun);
   if (
     isFermenterSourcedRun(runType)
     && runForFermenterCharge.source_mash_batch_id
@@ -5770,6 +5767,7 @@ export function saveDistillationRun(
   ) {
     completeFermentationsSelectedForDistillation();
   }
+  applyFermenterChargeChanges(runForFermenterCharge, runType, runId, previousRun);
   if (
     id
     && previousRun
