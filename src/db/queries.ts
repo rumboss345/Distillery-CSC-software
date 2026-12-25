@@ -143,6 +143,7 @@ import type {
   EquipmentMaintenanceStatus,
 } from '../types';
 import { notifySharedRefresh, subscribeSharedRefresh } from './refresh';
+import { getMutationActorRole } from './mutation-actor';
 import { forwardProductionMutation, queryAll, queryOne, runQuery, insertRow } from './sql-session';
 import type {
   Barrel,
@@ -4033,7 +4034,26 @@ export function emptyAllHoldingTanks(): {
   return { transfersRemoved, cutsCleared, runsCleared, blendsCleared };
 }
 
-export function syncHoldingTankStatuses(): void {
+let pendingHoldingTankStatusSync = false;
+let pendingFermenterStillStatusSync = false;
+
+export function resetDeferredEquipmentStatusSync(): void {
+  pendingHoldingTankStatusSync = false;
+  pendingFermenterStillStatusSync = false;
+}
+
+export function flushDeferredEquipmentStatusSync(): void {
+  if (pendingHoldingTankStatusSync) {
+    pendingHoldingTankStatusSync = false;
+    applyHoldingTankStatusSync();
+  }
+  if (pendingFermenterStillStatusSync) {
+    pendingFermenterStillStatusSync = false;
+    applyFermenterAndStillStatusSync();
+  }
+}
+
+function applyHoldingTankStatusSync(): void {
   const tanks = queryAll<FloorEquipment>(
     "SELECT * FROM floor_equipment WHERE equipment_type IN ('holding_tank', 'stillage_tank', 'collection_vessel')",
   );
@@ -4047,7 +4067,15 @@ export function syncHoldingTankStatuses(): void {
   }
 }
 
-export function syncFermenterAndStillStatuses(): void {
+export function syncHoldingTankStatuses(): void {
+  if (getMutationActorRole() != null) {
+    pendingHoldingTankStatusSync = true;
+    return;
+  }
+  applyHoldingTankStatusSync();
+}
+
+function applyFermenterAndStillStatusSync(): void {
   const fermenters = queryAll<FloorEquipment>(
     "SELECT * FROM floor_equipment WHERE equipment_type = 'fermenter'",
   );
@@ -4101,6 +4129,14 @@ export function syncFermenterAndStillStatuses(): void {
     }
   }
   syncBottlingEquipmentStatuses();
+}
+
+export function syncFermenterAndStillStatuses(): void {
+  if (getMutationActorRole() != null) {
+    pendingFermenterStillStatusSync = true;
+    return;
+  }
+  applyFermenterAndStillStatusSync();
 }
 
 /** Bottling lines and auxiliary gear show in use while a run is running, like stills. */

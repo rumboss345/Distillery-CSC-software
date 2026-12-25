@@ -99,7 +99,7 @@ import {
   listArchivedAuditEvents,
   listAuditEvents,
   productionRevision,
-  productionSnapshot,
+  productionSnapshotWire,
   AdminApprovalRequired,
   type AdminApproval,
   ProductionConflict,
@@ -800,7 +800,12 @@ app.get('/api/production/snapshot', authMiddleware, (_req, res) => {
     res.status(404).json({ error: 'PostgreSQL is not configured.' });
     return;
   }
-  res.json({ revision: productionRevision(), database: productionSnapshot() });
+  const wire = productionSnapshotWire();
+  res.json({
+    revision: productionRevision(),
+    database: wire.snapshot,
+    snapshotEncoding: wire.snapshotEncoding,
+  });
 });
 
 app.post('/api/production/mutate', authMiddleware, async (req, res) => {
@@ -833,7 +838,11 @@ app.post('/api/production/mutate', authMiddleware, async (req, res) => {
       baseRevision,
       adminApproval,
     );
-    res.json({ ...saved, database: saved.snapshot });
+    res.json({
+      ...saved,
+      database: saved.snapshot,
+      snapshotEncoding: saved.snapshotEncoding,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'The change could not be saved.';
     if (error instanceof AdminApprovalRequired) {
@@ -841,10 +850,12 @@ app.post('/api/production/mutate', authMiddleware, async (req, res) => {
       return;
     }
     const status = error instanceof ProductionConflict ? 409 : 400;
+    const conflictWire = status === 409 ? productionSnapshotWire() : null;
     res.status(status).json({
       error: redactDatabaseUrl(message),
       revision: productionRevision(),
-      database: status === 409 ? productionSnapshot() : undefined,
+      database: conflictWire?.snapshot,
+      snapshotEncoding: conflictWire?.snapshotEncoding,
     });
   }
 });

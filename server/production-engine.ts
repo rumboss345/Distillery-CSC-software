@@ -20,6 +20,10 @@ import {
   ARCHIVE_OLD_AUDIT_INSERT,
   auditArchiveCutoff,
 } from '../src/lib/audit-archive.ts';
+import {
+  encodeProductionSnapshot,
+  type ProductionSnapshotEncoding,
+} from '../src/lib/production-snapshot-codec.ts';
 import { getPool, redactDatabaseUrl } from './pg.ts';
 import { tankSetVolumeRequiresOwnerAck } from '../src/lib/tank-set-volume-notify.js';
 import {
@@ -192,16 +196,23 @@ async function reloadFromPostgres(client: import('pg').PoolClient): Promise<void
   db.run('PRAGMA foreign_keys = OFF');
   db.run(SCHEMA);
   const names = tableNames(db);
-  for (const table of names) {
-    const info = columnInfo(db, table);
-    const cols = info.map((column) => column.name);
-    const result = await client.query(`SELECT ${cols.map((col) => `"${col}"`).join(', ')} FROM ${table}`);
-    const placeholders = cols.map(() => '?').join(', ');
-    const insert = db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`);
-    for (const row of result.rows) {
-      insert.run(info.map((column) => coerceSqliteValue(row[column.name], column.type)));
+  db.run('BEGIN TRANSACTION');
+  try {
+    for (const table of names) {
+      const info = columnInfo(db, table);
+      const cols = info.map((column) => column.name);
+      const result = await client.query(`SELECT ${cols.map((col) => `"${col}"`).join(', ')} FROM ${table}`);
+      const placeholders = cols.map(() => '?').join(', ');
+      const insert = db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`);
+      for (const row of result.rows) {
+        insert.run(info.map((column) => coerceSqliteValue(row[column.name], column.type)));
+      }
+      insert.free();
     }
-    insert.free();
+    db.run('COMMIT');
+  } catch (error) {
+    db.run('ROLLBACK');
+    throw error;
   }
   const revisions = await client.query('SELECT table_name, row_id, change_rev, row_hash FROM production_row_revisions');
   rowHashes.clear();
@@ -216,6 +227,61 @@ async function reloadFromPostgres(client: import('pg').PoolClient): Promise<void
   queries.clearOrphanFermenterWashTransfers();
 }
 
+/** Keep each INSERT under PostgreSQL's bind-parameter limit on wide tables. */
+function insertChunkSize(columnCount: number): number {
+  const cap = Math.floor(55_000 / Math.max(columnCount, 1));
+  return Math.max(1, Math.min(300, cap));
+}
+
+async function insertPgRows(
+  client: import('pg').PoolClient,
+  table: string,
+  cols: string[],
+  rows: Record<string, unknown>[],
+): Promise<void> {
+  if (rows.length === 0) return;
+  const colList = cols.map((col) => `"${col}"`).join(', ');
+  const chunkSize = insertChunkSize(cols.length);
+  for (let offset = 0; offset < rows.length; offset += chunkSize) {
+    const chunk = rows.slice(offset, offset + chunkSize);
+    const valueGroups: string[] = [];
+    const params: unknown[] = [];
+    let param = 1;
+    for (const row of chunk) {
+      valueGroups.push(`(${cols.map(() => `$${param++}`).join(', ')})`);
+      for (const col of cols) params.push(row[col] ?? null);
+    }
+    await client.query(
+      `INSERT INTO ${table} (${colList}) VALUES ${valueGroups.join(', ')}`,
+      params,
+    );
+  }
+}
+
+type RevisionInsertRow = { table: string; id: number; rev: number; hash: string };
+
+async function insertRevisionRows(
+  client: import('pg').PoolClient,
+  revisionRows: RevisionInsertRow[],
+): Promise<void> {
+  if (revisionRows.length === 0) return;
+  const chunkSize = insertChunkSize(4);
+  for (let offset = 0; offset < revisionRows.length; offset += chunkSize) {
+    const chunk = revisionRows.slice(offset, offset + chunkSize);
+    const valueGroups: string[] = [];
+    const params: unknown[] = [];
+    let param = 1;
+    for (const row of chunk) {
+      valueGroups.push(`($${param++}, $${param++}, $${param++}, $${param++})`);
+      params.push(row.table, row.id, row.rev, row.hash);
+    }
+    await client.query(
+      `INSERT INTO production_row_revisions (table_name, row_id, change_rev, row_hash) VALUES ${valueGroups.join(', ')}`,
+      params,
+    );
+  }
+}
+
 async function persistToPostgres(
   client: import('pg').PoolClient,
   nextRevision: number,
@@ -224,20 +290,16 @@ async function persistToPostgres(
   if (!memory) throw new Error('Database not initialized');
   const names = tableNames(memory);
   await client.query('SET CONSTRAINTS ALL DEFERRED');
-  for (const table of names) {
-    await client.query(`DELETE FROM ${table}`);
+  if (names.length > 0) {
+    await client.query(`TRUNCATE TABLE ${names.map((table) => `"${table}"`).join(', ')} RESTART IDENTITY CASCADE`);
   }
   await client.query('DELETE FROM production_row_revisions');
+  const revisionRows: RevisionInsertRow[] = [];
   for (const table of names) {
     const cols = columns(memory, table);
     const rows = rowsOf(memory, table);
+    await insertPgRows(client, table, cols, rows);
     for (const row of rows) {
-      const values = cols.map((col) => row[col] ?? null);
-      const params = values.map((_, index) => `$${index + 1}`).join(', ');
-      await client.query(
-        `INSERT INTO ${table} (${cols.map((col) => `"${col}"`).join(', ')}) VALUES (${params})`,
-        values,
-      );
       const id = Number(row.id);
       if (!Number.isFinite(id)) continue;
       const key = `${table}:${id}`;
@@ -250,16 +312,14 @@ async function persistToPostgres(
         : previous?.hash === hash;
       const rev = unchanged && previous ? previous.rev : nextRevision;
       rowHashes.set(key, { rev, hash });
-      await client.query(
-        `INSERT INTO production_row_revisions (table_name, row_id, change_rev, row_hash) VALUES ($1, $2, $3, $4)`,
-        [table, id, rev, hash],
-      );
+      revisionRows.push({ table, id, rev, hash });
     }
     const maxId = rows.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0);
     if (maxId > 0) {
       await client.query(`SELECT setval(pg_get_serial_sequence($1, 'id'), $2, true)`, [table, maxId]);
     }
   }
+  await insertRevisionRows(client, revisionRows);
   await client.query('UPDATE production_meta SET revision = $1, updated_at = to_char(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\', \'YYYY-MM-DD HH24:MI:SS\') WHERE id = 1', [nextRevision]);
   memoryRevision = nextRevision;
 }
@@ -277,9 +337,15 @@ export function productionRevision(): number {
   return memoryRevision < 0 ? 0 : memoryRevision;
 }
 
-export function productionSnapshot(): string {
+export function productionSnapshotWire(): { snapshot: string; snapshotEncoding: ProductionSnapshotEncoding } {
   if (!memory) throw new Error('Database not initialized');
-  return Buffer.from(memory.export()).toString('base64');
+  const { database, snapshotEncoding } = encodeProductionSnapshot(new Uint8Array(memory.export()));
+  return { snapshot: database, snapshotEncoding };
+}
+
+/** @deprecated Prefer productionSnapshotWire for API responses. */
+export function productionSnapshot(): string {
+  return productionSnapshotWire().snapshot;
 }
 
 /** Read the server snapshot through the same query module that saves use. */
@@ -306,16 +372,21 @@ export async function runProductionMutation(
   actor: Actor,
   baseRevision: number,
   adminApproval: AdminApproval | null = null,
-): Promise<{ result: unknown; revision: number; snapshot: string }> {
+): Promise<{ result: unknown; revision: number; snapshot: string; snapshotEncoding: ProductionSnapshotEncoding }> {
   const mutation = PRODUCTION_MUTATIONS[name];
   if (!mutation) throw new Error('That action is not available.');
   const client = await getPool().connect();
   let snapshotBefore: Uint8Array | null = null;
   try {
     await client.query('BEGIN');
+    await client.query(`SET LOCAL statement_timeout = '120000'`);
     await client.query('SELECT pg_advisory_xact_lock($1)', [841_234]);
-    await client.query('SELECT revision FROM production_meta WHERE id = 1 FOR UPDATE');
-    await reloadFromPostgres(client);
+    const locked = await client.query('SELECT revision FROM production_meta WHERE id = 1 FOR UPDATE');
+    const pgRevision = Number(locked.rows[0]?.revision ?? 0);
+    if (!memory || memoryRevision !== pgRevision) {
+      await reloadFromPostgres(client);
+    }
+    queries.resetDeferredEquipmentStatusSync();
     const hashesBefore = rowHashMap(memory!);
     const targetId = mutationTargetId(mutation, args);
     if (mutation.table && targetId != null) {
@@ -345,6 +416,7 @@ export async function runProductionMutation(
     let result: unknown;
     try {
       result = callMutation(callName, callArgs);
+      queries.flushDeferredEquipmentStatusSync();
     } finally {
       setMutationActorRole(null);
     }
@@ -385,7 +457,8 @@ export async function runProductionMutation(
         }
       }
     }
-    return { result: result ?? null, revision: memoryRevision, snapshot: productionSnapshot() };
+    const wire = productionSnapshotWire();
+    return { result: result ?? null, revision: memoryRevision, ...wire };
   } catch (error) {
     await client.query('ROLLBACK');
     if (snapshotBefore && SQL) {
@@ -414,7 +487,7 @@ export async function exportProductionBackup(): Promise<PgBackupFile> {
   };
 }
 
-export async function restoreProductionBackup(value: unknown, actor: Actor): Promise<{ revision: number; snapshot: string }> {
+export async function restoreProductionBackup(value: unknown, actor: Actor): Promise<{ revision: number; snapshot: string; snapshotEncoding: ProductionSnapshotEncoding }> {
   const error = pgBackupError(value);
   if (error) throw new Error(error);
   const backup = value as PgBackupFile;
@@ -447,7 +520,7 @@ export async function restoreProductionBackup(value: unknown, actor: Actor): Pro
       [actor.id, actor.email, 'restore', 'Restored a PostgreSQL backup'],
     );
     await client.query('COMMIT');
-    return { revision: memoryRevision, snapshot: productionSnapshot() };
+    return { revision: memoryRevision, ...productionSnapshotWire() };
   } catch (error) {
     await client.query('ROLLBACK');
     await initProductionEngine();
@@ -458,7 +531,7 @@ export async function restoreProductionBackup(value: unknown, actor: Actor): Pro
   }
 }
 
-export async function clearProductionData(actor: Actor): Promise<{ revision: number; snapshot: string }> {
+export async function clearProductionData(actor: Actor): Promise<{ revision: number; snapshot: string; snapshotEncoding: ProductionSnapshotEncoding }> {
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
@@ -480,7 +553,7 @@ export async function clearProductionData(actor: Actor): Promise<{ revision: num
       [actor.id, actor.email, 'clear', 'Cleared production records'],
     );
     await client.query('COMMIT');
-    return { revision: memoryRevision, snapshot: productionSnapshot() };
+    return { revision: memoryRevision, ...productionSnapshotWire() };
   } catch (error) {
     await client.query('ROLLBACK');
     const message = error instanceof Error ? error.message : 'Production records could not be cleared.';
