@@ -20,6 +20,10 @@ import {
   ARCHIVE_OLD_AUDIT_INSERT,
   auditArchiveCutoff,
 } from '../src/lib/audit-archive.ts';
+import {
+  encodeProductionSnapshot,
+  type ProductionSnapshotEncoding,
+} from '../src/lib/production-snapshot-codec.ts';
 import { getPool, redactDatabaseUrl } from './pg.ts';
 import { tankSetVolumeRequiresOwnerAck } from '../src/lib/tank-set-volume-notify.js';
 import {
@@ -333,9 +337,15 @@ export function productionRevision(): number {
   return memoryRevision < 0 ? 0 : memoryRevision;
 }
 
-export function productionSnapshot(): string {
+export function productionSnapshotWire(): { snapshot: string; snapshotEncoding: ProductionSnapshotEncoding } {
   if (!memory) throw new Error('Database not initialized');
-  return Buffer.from(memory.export()).toString('base64');
+  const { database, snapshotEncoding } = encodeProductionSnapshot(new Uint8Array(memory.export()));
+  return { snapshot: database, snapshotEncoding };
+}
+
+/** @deprecated Prefer productionSnapshotWire for API responses. */
+export function productionSnapshot(): string {
+  return productionSnapshotWire().snapshot;
 }
 
 /** Read the server snapshot through the same query module that saves use. */
@@ -362,7 +372,7 @@ export async function runProductionMutation(
   actor: Actor,
   baseRevision: number,
   adminApproval: AdminApproval | null = null,
-): Promise<{ result: unknown; revision: number; snapshot: string }> {
+): Promise<{ result: unknown; revision: number; snapshot: string; snapshotEncoding: ProductionSnapshotEncoding }> {
   const mutation = PRODUCTION_MUTATIONS[name];
   if (!mutation) throw new Error('That action is not available.');
   const client = await getPool().connect();
@@ -447,7 +457,8 @@ export async function runProductionMutation(
         }
       }
     }
-    return { result: result ?? null, revision: memoryRevision, snapshot: productionSnapshot() };
+    const wire = productionSnapshotWire();
+    return { result: result ?? null, revision: memoryRevision, ...wire };
   } catch (error) {
     await client.query('ROLLBACK');
     if (snapshotBefore && SQL) {
@@ -476,7 +487,7 @@ export async function exportProductionBackup(): Promise<PgBackupFile> {
   };
 }
 
-export async function restoreProductionBackup(value: unknown, actor: Actor): Promise<{ revision: number; snapshot: string }> {
+export async function restoreProductionBackup(value: unknown, actor: Actor): Promise<{ revision: number; snapshot: string; snapshotEncoding: ProductionSnapshotEncoding }> {
   const error = pgBackupError(value);
   if (error) throw new Error(error);
   const backup = value as PgBackupFile;
@@ -509,7 +520,7 @@ export async function restoreProductionBackup(value: unknown, actor: Actor): Pro
       [actor.id, actor.email, 'restore', 'Restored a PostgreSQL backup'],
     );
     await client.query('COMMIT');
-    return { revision: memoryRevision, snapshot: productionSnapshot() };
+    return { revision: memoryRevision, ...productionSnapshotWire() };
   } catch (error) {
     await client.query('ROLLBACK');
     await initProductionEngine();
@@ -520,7 +531,7 @@ export async function restoreProductionBackup(value: unknown, actor: Actor): Pro
   }
 }
 
-export async function clearProductionData(actor: Actor): Promise<{ revision: number; snapshot: string }> {
+export async function clearProductionData(actor: Actor): Promise<{ revision: number; snapshot: string; snapshotEncoding: ProductionSnapshotEncoding }> {
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
@@ -542,7 +553,7 @@ export async function clearProductionData(actor: Actor): Promise<{ revision: num
       [actor.id, actor.email, 'clear', 'Cleared production records'],
     );
     await client.query('COMMIT');
-    return { revision: memoryRevision, snapshot: productionSnapshot() };
+    return { revision: memoryRevision, ...productionSnapshotWire() };
   } catch (error) {
     await client.query('ROLLBACK');
     const message = error instanceof Error ? error.message : 'Production records could not be cleared.';

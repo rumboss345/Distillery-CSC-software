@@ -41,7 +41,7 @@ describe('production mutation client', () => {
 
   it('adopts the snapshot after a successful blend save so produce is not stale', () => {
     let revision = 10;
-    const applied: Array<{ snapshot: string; revision: number }> = [];
+    const applied: Array<{ snapshot: Uint8Array; revision: number }> = [];
     configureProductionBridge({
       revision: () => revision,
       apply: (snapshot, next) => {
@@ -55,7 +55,8 @@ describe('production mutation client', () => {
     mockXhr(200, { result: 44, revision: 11, snapshot: 'overproof-draft' });
 
     expect(invokeProductionMutation('saveBlendFormula', [{ product_name: 'GR Overproof' }])).toBe(44);
-    expect(applied).toEqual([{ snapshot: 'overproof-draft', revision: 11 }]);
+    expect(applied[0]?.revision).toBe(11);
+    expect(applied[0]?.snapshot).toBeInstanceOf(Uint8Array);
     expect(revision).toBe(11);
   });
 

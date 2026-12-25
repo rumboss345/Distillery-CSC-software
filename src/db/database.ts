@@ -27,6 +27,7 @@ import {
   notifySharedRefresh,
   setSharedNotice,
 } from './refresh';
+import { decodeProductionSnapshot } from '../lib/production-snapshot-codec';
 import {
   configureProductionBridge,
   fetchProductionRevision,
@@ -2218,12 +2219,12 @@ function scheduleSave(): void {
 
 setWriteListener(scheduleSave);
 
-function applyPostgresSnapshot(encoded: string, revision: number, notify: boolean): void {
+function applyPostgresSnapshot(sqliteBytes: Uint8Array, revision: number, notify: boolean): void {
   if (!sqlModule) throw new Error('Database not initialized');
   suspendPush = true;
   try {
     if (db) db.close();
-    db = new sqlModule.Database(bytesFromBase64(encoded));
+    db = new sqlModule.Database(sqliteBytes);
     serverRevision = revision;
     localDirty = false;
   } finally {
@@ -2234,7 +2235,8 @@ function applyPostgresSnapshot(encoded: string, revision: number, notify: boolea
 
 async function pullPostgresSnapshot(notify: boolean): Promise<void> {
   const remote = await fetchProductionSnapshot();
-  applyPostgresSnapshot(remote.database, remote.revision, notify);
+  const sqliteBytes = decodeProductionSnapshot(remote.database, remote.snapshotEncoding);
+  applyPostgresSnapshot(sqliteBytes, remote.revision, notify);
 }
 
 function startPostgresPolling(): void {

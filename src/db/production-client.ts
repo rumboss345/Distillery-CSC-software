@@ -1,9 +1,13 @@
 import { getStoredToken } from '../lib/auth-api';
 import { adminApprovalFor, clearAdminApproval } from '../lib/admin-approval';
+import {
+  decodeProductionSnapshot,
+  type ProductionSnapshotEncoding,
+} from '../lib/production-snapshot-codec';
 
 interface ProductionBridge {
   revision: () => number;
-  apply: (snapshot: string, revision: number) => void;
+  apply: (sqliteBytes: Uint8Array, revision: number) => void;
   notify: (message: string) => void;
   dismiss?: () => void;
 }
@@ -24,7 +28,14 @@ type MutationResponseBody = {
   revision?: number;
   snapshot?: string;
   database?: string;
+  snapshotEncoding?: ProductionSnapshotEncoding;
 };
+
+function sqliteBytesFromMutationBody(body: MutationResponseBody): Uint8Array | undefined {
+  const encoded = mutationSnapshot(body);
+  if (!encoded) return undefined;
+  return decodeProductionSnapshot(encoded, body.snapshotEncoding);
+}
 
 function applyMutationResponse(
   name: string,
@@ -32,9 +43,9 @@ function applyMutationResponse(
   body: MutationResponseBody,
 ): unknown {
   if (!bridge) throw new Error('PostgreSQL is not ready.');
-  const snapshot = mutationSnapshot(body);
-  if (status === 409 && snapshot && body.revision != null) {
-    bridge.apply(snapshot, body.revision);
+  const snapshotBytes = sqliteBytesFromMutationBody(body);
+  if (status === 409 && snapshotBytes && body.revision != null) {
+    bridge.apply(snapshotBytes, body.revision);
     bridge.notify(body.error ?? 'Someone else saved this record. The screen now shows their version.');
     throw new Error(body.error ?? 'Someone else saved this record. The screen now shows their version.');
   }
@@ -45,7 +56,7 @@ function applyMutationResponse(
   if (approval) clearAdminApproval();
   // A successful lab/approve/produce save must adopt this revision. Otherwise the
   // next step still sends the old revision and looks like someone else edited it.
-  if (snapshot && body.revision != null) bridge.apply(snapshot, body.revision);
+  if (snapshotBytes && body.revision != null) bridge.apply(snapshotBytes, body.revision);
   bridge.dismiss?.();
   return body.result;
 }
@@ -96,7 +107,11 @@ export function mutationSnapshot(body: { snapshot?: string; database?: string })
   return undefined;
 }
 
-export async function fetchProductionSnapshot(): Promise<{ revision: number; database: string }> {
+export async function fetchProductionSnapshot(): Promise<{
+  revision: number;
+  database: string;
+  snapshotEncoding?: ProductionSnapshotEncoding;
+}> {
   const token = getStoredToken();
   const headers = new Headers();
   if (token) headers.set('Authorization', `Bearer ${token}`);
