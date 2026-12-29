@@ -1448,7 +1448,7 @@ export function getChargeableFermentersForMash(
       `SELECT id FROM distillation_runs
        WHERE source_mash_batch_id = ?
          AND source_fermenter_equipment_id = ?
-         AND run_type = 'wash'
+         AND run_type IN ('wash', 'heavy_rum')
          AND status IN ('running', 'complete')
          AND (? IS NULL OR id != ?)
        LIMIT 1`,
@@ -4604,28 +4604,21 @@ export function releaseFermenterForMash(mashBatchId: number, equipmentId: number
 
 type FermenterWashAssignment = { id: number; volume_gal: number; floor_equipment_id: number };
 
-/** Resolve where wash for this batch lives when the run still names an older fermenter (e.g. after transfer). */
+/** Wash must be charged from the fermenter assignment the operator selected (split-wash safe). */
 function findFermenterAssignmentForMashCharge(
   mashBatchId: number,
   equipmentId: number,
 ): FermenterWashAssignment | null {
   const direct = queryOne<{ id: number; volume_gal: number }>(
-    'SELECT id, volume_gal FROM mash_fermenter_assignments WHERE mash_batch_id = ? AND floor_equipment_id = ?',
-    [mashBatchId, equipmentId],
-  );
-  if (direct) {
-    return { ...direct, floor_equipment_id: equipmentId };
-  }
-  const active = queryAll<FermenterWashAssignment>(
-    `SELECT id, volume_gal, floor_equipment_id
-     FROM mash_fermenter_assignments
+    `SELECT id, volume_gal FROM mash_fermenter_assignments
      WHERE mash_batch_id = ?
+       AND floor_equipment_id = ?
        AND volume_gal > 0.01
        AND COALESCE(status, 'fermenting') != 'discarded'`,
-    [mashBatchId],
+    [mashBatchId, equipmentId],
   );
-  if (active.length === 1) return active[0] ?? null;
-  return null;
+  if (!direct) return null;
+  return { ...direct, floor_equipment_id: equipmentId };
 }
 
 function chargeHeavyRumFromFermenter(
