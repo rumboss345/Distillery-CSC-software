@@ -1618,7 +1618,7 @@ export function Distillation() {
                     ))}
                   </select>
                   <p className="field-hint">
-                    Fermenters in use with an active fermenting wash. Wash batch is set automatically.
+                    Each fermenter on a split wash appears separately. Wash batch is set automatically.
                     Log Brix below {readyMaxBrix}° before charging (recommended).
                   </p>
                   {runForm.source_mash_batch_id && (
